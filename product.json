@@ -1,0 +1,22 @@
+{
+  "name": "grok-auto-resume",
+  "version": "0.1.0",
+  "description": "Windows preview of automatic recovery for Grok Build. Recovery awaits Windows measurements.",
+  "author": {
+    "name": "songyb111-gachon",
+    "url": "https://github.com/songyb111-gachon"
+  },
+  "homepage": "https://github.com/songyb111-gachon/grok-auto-resume-windows",
+  "repository": "https://github.com/songyb111-gachon/grok-auto-resume-windows",
+  "license": "MIT",
+  "keywords": [
+    "grok build",
+    "auto resume",
+    "usage limit",
+    "windows"
+  ],
+  "interface": {
+    "displayName": "Grok Auto Resume",
+    "developerName": "songyb111-gachon"
+  }
+}
