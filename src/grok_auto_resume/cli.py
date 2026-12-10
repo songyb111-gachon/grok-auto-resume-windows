@@ -121,12 +121,16 @@ COMMANDS = {
 
 
 def main(argv=None, *, grok_port=True) -> int:
+    for stream in (sys.stdout, sys.stderr):
+        if hasattr(stream, "reconfigure") and not stream.isatty():
+            stream.reconfigure(encoding="utf-8", errors=stream.errors)
+
     parser = build_parser(grok_port=grok_port)
     args = parser.parse_args(argv)
     args.grok_port = grok_port
     try:
         return COMMANDS[args.command](args)
-    except (CliError, config.ConfigError, StoreError, startup.StartupError) as exc:
+    except (CliError, config.ConfigError, StoreError, startup.StartupError, OSError) as exc:
         print("error: %s" % exc, file=sys.stderr)
         return EXIT_ERROR
     except KeyboardInterrupt:

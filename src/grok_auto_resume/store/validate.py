@@ -171,12 +171,26 @@ def is_usage(row: dict) -> bool:
     return row.get("category") == failures.USAGE_LIMIT
 
 
-def _claim_cost(row, refund: bool = False) -> str:
-    """What one claim costs a record's budgets - an attempt, which a usage limit never spends,
-    and a link of its chain - as the SET clause that charges it or gives it back, never below 0."""
-    cost = (("recovery_attempts", 0 if is_usage(row) else 1), ("chain_continuations", 1))
+def progress_link(row: dict, parent) -> bool:
+    """An inherited usage link is free if its turn made progress and its budget is intact."""
+    return (is_usage(row) and parent is not None
+            and row["no_progress_count"] == parent["no_progress_count"]
+            and row["budget_resets"] == parent["budget_resets"])
+
+
+def _claim_cost(row, refund: bool = False, parent=None) -> str:
+    """Build the budget update for a claim or its refund, with counters bounded below by zero."""
+    cost = (("recovery_attempts", 0 if is_usage(row) else 1),
+            ("chain_continuations", 0 if progress_link(row, parent) else 1))
     template = "%s=max(0, %s-%d)" if refund else "%s=%s+%d"
     return ", ".join(template % (column, column, amount) for column, amount in cost)
+
+
+def _priced(store, connection, row, refund: bool = False) -> str:
+    """Look up a usage claim's parent in the same transaction as the charge or refund."""
+    parent_id = row["parent_interruption_id"] if is_usage(row) else None
+    parent = None if parent_id is None else store._row(connection, parent_id)
+    return _claim_cost(row, refund=refund, parent=parent)
 
 
 def reset_refused(row, now, vector, relaxed, ledger, carried):

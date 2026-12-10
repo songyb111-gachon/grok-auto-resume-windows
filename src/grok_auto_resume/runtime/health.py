@@ -16,6 +16,7 @@ watcher asks Windows about its own memory and writes the peak into its heartbeat
 """
 from __future__ import annotations
 
+from concurrent.futures import Future
 import time
 
 from .. import config, memguard, statusfile
@@ -25,7 +26,8 @@ from ..win import ownprocess
 
 class Health:
     """One watcher's memory readings, warning and status file. `port` is win/ownprocess.py, or a test's
-    stand-in with the same three names; `notice(event, detail, final=...)` raises a notice."""
+    stand-in with the same three names; `notice(event, detail, final=...)` reports delivery
+    immediately or through a future."""
 
     def __init__(self, *, paths, log, notice, port=None, clock=time.time):
         port = ownprocess if port is None else port
@@ -34,6 +36,7 @@ class Health:
         self.private = None
         self.peak = None
         self.warned = False
+        self._warning_delivery = None
         # Which sign-in this watcher runs in, and when Windows started: asked once, as it starts.
         self.sign_in = port.sign_in()
         self.booted_at = port.booted_at()
@@ -54,16 +57,25 @@ class Health:
     def over(self, values) -> bool:
         """Whether the watcher is to stop now, for the memory guard. With warn, over the limit is said
         once and the watcher goes on; with stop, it is said, and this answers True."""
+        if self._warning_delivery is not None and self._warning_delivery.done():
+            self.warned = bool(self._warning_delivery.result())
+            self._warning_delivery = None
         answer = memguard.verdict(values, self.private, self.warned)
         if answer == memguard.OK:
             return False
         detail = {"used": memguard.mib(self.private), "limit": memguard.limit_mib(values)}
-        self.warned = True
         if answer == memguard.WARN:
+            if self._warning_delivery is not None:
+                return False
             self._log("the watcher uses %d MiB of memory, more than the %d MiB the memory guard allows; "
                       "it goes on" % (detail["used"], detail["limit"]))
-            self._notice(NoticeKind.MEMORY_WARNING.value, detail, final=False)
+            delivery = self._notice(NoticeKind.MEMORY_WARNING.value, detail, final=False)
+            if isinstance(delivery, Future):
+                self._warning_delivery = delivery
+            else:
+                self.warned = bool(delivery)
             return False
+        self.warned = True
         self._log("the watcher uses %d MiB of memory, more than the %d MiB the memory guard allows; "
                   "stopping before the next tick" % (detail["used"], detail["limit"]))
         self._notice(NoticeKind.MEMORY_STOPPED.value, detail, final=True)

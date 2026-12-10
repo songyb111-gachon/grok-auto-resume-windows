@@ -29,8 +29,9 @@ class SessionMixin:
         # (READABLE_FROM), opened as that, this version's own columns by name, and what that version added passed over.
         self._record_sql = "SELECT * FROM interruptions"
         try:
-            if self.state_dir.is_symlink() or self.path.is_symlink():
-                raise StoreError("State paths must not be symbolic links")
+            if (self.state_dir.is_symlink() or self.state_dir.is_junction()
+                    or self.path.is_symlink() or self.path.is_junction()):
+                raise StoreError("State paths must not be symbolic links or junctions")
             self.state_dir.mkdir(parents=True, exist_ok=True)
             was_present = self.path.exists()
             self._connection = sqlite3.connect(self.path, timeout=10, isolation_level=None)

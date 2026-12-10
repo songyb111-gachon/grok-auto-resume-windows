@@ -26,6 +26,7 @@ from ..codex import layout as codex_layout
 from ..codex.chains import memory as chain_memory
 from ..codex.pairing import app_engines, official_engine
 from ..domain.plug import DEFER, EXTRA, Surface, guard
+from ..domain.vocabulary import NoticeKind
 from ..engine import Engine
 from ..logbook import LOGGER_NAME, EngineLog, setup_logging
 from ..openstate import open_state
@@ -499,6 +500,8 @@ class App(WatchLoop, PlugNotices):
             return self._show_watcher_notice(event, detail, final=True)
         if getattr(self, "_watcher_toasts", None) is None:
             self._watcher_toasts = Toasts(self._show_watcher_notice, self.logger)
+        if event == NoticeKind.MEMORY_WARNING.value:
+            return self._watcher_toasts(event, detail, track=True)
         return self._watcher_toasts(event, detail)
 
     def _show_watcher_notice(self, event, detail, final=False):

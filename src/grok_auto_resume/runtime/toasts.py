@@ -6,6 +6,7 @@ it. So they queue here, and a thread of their own delivers them.
 """
 from __future__ import annotations
 
+from concurrent.futures import Future
 import logging
 import queue
 import threading
@@ -27,9 +28,11 @@ class Toasts:
         self._thread = None
         self._lock = threading.Lock()
 
-    def __call__(self, event, detail):
+    def __call__(self, event, detail, *, track=False):
+        """Queue a notice, optionally returning a future for its delivery result."""
+        receipt = Future() if track else None
         try:
-            self._queue.put_nowait((event, dict(detail)))
+            self._queue.put_nowait((event, dict(detail), receipt))
         except queue.Full:
             self._logger.info("notification queue full; %s dropped", event)
             return False
@@ -37,15 +40,25 @@ class Toasts:
             if self._thread is None or not self._thread.is_alive():
                 self._thread = threading.Thread(target=self._run, name="toasts", daemon=True)
                 self._thread.start()
-        return True
+        return receipt if track else True
 
     def _run(self):
         while True:
             try:
-                event, detail = self._queue.get(timeout=30)
+                event, detail, receipt = self._queue.get(timeout=30)
             except queue.Empty:
-                return
+                with self._lock:
+                    if self._queue.empty():
+                        self._thread = None
+                        return
+                continue
+            delivered = False
             try:
-                self._show(event, detail)
+                shown = self._show(event, detail)
+                if receipt is not None:
+                    delivered = bool(shown)
             except Exception:
                 self._logger.info("notification failed (%s)", event)
+            finally:
+                if receipt is not None:
+                    receipt.set_result(delivered)

@@ -195,7 +195,11 @@ def sources_for(control) -> list:
         named = []
     for number, entry in enumerate(named if isinstance(named, list) else [], 2):
         if isinstance(entry, dict) and isinstance(entry.get("path"), str):
-            found.append((number, LocalSource(Path(entry["path"]), chains=chains)))
+            try:
+                reader = LocalSource(Path(entry["path"]), chains=chains)
+            except Exception:
+                continue
+            found.append((number, reader))
     return found
 
 
