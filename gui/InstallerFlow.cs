@@ -331,6 +331,27 @@ namespace GrokAutoResume
             catch (Exception) { return false; }
         }
 
+        internal const string SignInLeftFile = "sign-in-left.txt";
+
+        /// The sign-in choice recorded when an uninstall kept this installation's data.
+        internal static bool? SignInLeftAt(string home)
+        {
+            if (string.IsNullOrEmpty(home)) return null;
+            try
+            {
+                var config = new DirectoryInfo(Path.Combine(home, "config"));
+                if (!config.Exists || (config.Attributes & FileAttributes.ReparsePoint) != 0) return null;
+                var record = new FileInfo(Path.Combine(config.FullName, SignInLeftFile));
+                if (!record.Exists || (record.Attributes & FileAttributes.ReparsePoint) != 0 || record.Length > 64)
+                    return null;
+                string word = File.ReadAllText(record.FullName).Trim();
+                if (word == "on") return true;
+                if (word == "off") return false;
+                return null;
+            }
+            catch (Exception) { return null; }
+        }
+
         /// The edition installed at `home`, as install.ps1 reads it before it moves anything: none where there is
         /// no app folder (a first installation), else the edition of app\src.
         internal static string InstalledAt(string home)

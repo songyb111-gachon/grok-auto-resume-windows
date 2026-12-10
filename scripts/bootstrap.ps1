@@ -2314,19 +2314,44 @@ function Test-CurrentWatcherStopped {
     return $null
 }
 
+function Get-StateBackupFiles {
+    param([string]$Home_)
+    $config = Join-Path $Home_ 'config'
+    Get-ChildItem -LiteralPath $config -File -Filter 'state.v*-backup-*.sqlite' -ErrorAction SilentlyContinue |
+        Where-Object { $_.Name -cmatch '^state\.v[345]-backup-[0-9]{8}T[0-9]{6}Z\.sqlite\z' -and
+                       -not ($_.Attributes -band [IO.FileAttributes]::ReparsePoint) }
+}
+
+function Get-StateBackupKeys {
+    param([string]$Home_)
+    $keys = @{}
+    foreach ($copy in @(Get-StateBackupFiles -Home_ $Home_)) {
+        $keys[$copy.Name + '|' + $copy.LastWriteTimeUtc.Ticks + '|' + $copy.Length] = $true
+    }
+    return $keys
+}
+
+function Find-NewStateBackup {
+    param([string]$Home_, [hashtable]$Before)
+    $new = @(Get-StateBackupFiles -Home_ $Home_ |
+        Where-Object { -not $Before.ContainsKey($_.Name + '|' + $_.LastWriteTimeUtc.Ticks + '|' + $_.Length) })
+    # A rollback needs one identifiable copy from this conversion.
+    if ($new.Count -eq 1) { return $new[0].FullName }
+    return ''
+}
+
 function Restore-AfterFailedPick {
     <#
         After Install another version...'s installer failed (-Pick, a non-zero exit) while the version that was
         installed still is - it stopped before it moved anything, or put its copy back - what this run changed
         before it is put back as it was (v0.6.18 installer audit, R4): the state the conversion rewrote, from the copy
-        the conversion took of it moments before (the newest state.v<N>-backup-*.sqlite written since -Since, and only
-        while the watcher is not running); the uninstaller kept for the entry in Add or remove programs, from the copy
+        identified across this run's conversion (-Backup); the uninstaller kept for the entry in Add or remove programs, from the copy
         saved before remove-entry took it (-KeptCopy); and then the installed version's own `setup --keep-state`,
         which writes the entry again and starts the watcher (only where it would run at sign-in when none ran before:
         -WasStopped). Where the installer replaced the program files before it failed, the version it installed
         owns the converted state, and nothing is put back. Returns 'restored', or 'replaced' for that case.
     #>
-    param([string]$Home_, [string]$Installed, [string]$Converted, [datetime]$Since, [string]$KeptCopy,
+    param([string]$Home_, [string]$Installed, [string]$Converted, [string]$Backup, [string]$KeptCopy,
           [switch]$NoStartup, [switch]$WasStopped)
     $now = Get-InstalledVersion -Home_ $Home_
     if (-not $now -or [string]$now -cne $Installed) {
@@ -2337,11 +2362,10 @@ function Restore-AfterFailedPick {
     if ($Converted -clike 'converted *') {
         $config = Join-Path $Home_ 'config'
         $state = Join-Path $config 'state.sqlite'
-        $copies = @(Get-ChildItem -LiteralPath $config -File -Filter 'state.v*-backup-*.sqlite' -ErrorAction SilentlyContinue |
-                    Where-Object { $_.Name -cmatch '^state\.v[345]-backup-[0-9]{8}T[0-9]{6}Z\.sqlite\z' -and
-                                   $_.LastWriteTimeUtc -ge $Since.ToUniversalTime().AddSeconds(-2) -and
-                                   -not ($_.Attributes -band [IO.FileAttributes]::ReparsePoint) } |
-                    Sort-Object -Property Name -Descending)
+        $copies = @()
+        if ($Backup) {
+            $copies = @(Get-StateBackupFiles -Home_ $Home_ | Where-Object { $_.FullName -ceq $Backup })
+        }
         if ($copies.Count -eq 0) {
             Fail 'The state stays converted for the older version: the copy taken before the conversion was not found.'
         } elseif ((Test-CurrentWatcherStopped -Home_ $Home_) -eq $false) {
@@ -2973,9 +2997,7 @@ try {
             Step 'Nothing was installed, and nothing was changed.'
             exit $ExitPickRefused
         }
-        # What a failed installer below finds put back (Restore-AfterFailedPick): when this began, whether a watcher
-        # ran, and the uninstaller kept for the entry in Add or remove programs, saved before remove-entry takes it.
-        $pickSince = Get-Date
+        # Keep the watcher's prior state and a copy of the entry's uninstaller for rollback.
         $pickWatcherStopped = Test-CurrentWatcherStopped -Home_ $installHome
         $pickKeptCopy = Join-Path $work 'kept-uninstaller.ps1'
         $pickKept = Join-Path (Join-Path $installHome 'uninstall') 'install.ps1'
@@ -2985,10 +3007,15 @@ try {
             try { [IO.File]::Copy($pickKept, $pickKeptCopy, $true) } catch { }
         }
         $converted = 'nothing'
+        $pickBackup = ''
         if ($pickConvert) {
             Step 'Converting the state for the older version, after asking the watcher to stop. A copy of it'
             Step 'as it is now is kept beside it.'
+            $backupsBefore = Get-StateBackupKeys -Home_ $installHome
             $converted = Convert-StateForOlder -Home_ $installHome -To $pickSchema
+            if ($converted -clike 'converted *') {
+                $pickBackup = Find-NewStateBackup -Home_ $installHome -Before $backupsBefore
+            }
             if ($converted -ceq 'watcher-running') {
                 Fail 'The watcher did not stop within a minute; it was asked to, and was not stopped any other way.'
                 Write-Host 'pick: refused watcher-running'
@@ -3057,7 +3084,7 @@ try {
     if ($Pick -and $code -ne 0) {
         Write-Host ''
         $null = Restore-AfterFailedPick -Home_ $installHome -Installed ([string]$installed) -Converted $converted `
-                                        -Since $pickSince -KeptCopy $pickKeptCopy -NoStartup:$NoStartup `
+                                        -Backup $pickBackup -KeptCopy $pickKeptCopy -NoStartup:$NoStartup `
                                         -WasStopped:($pickWatcherStopped -eq $true)
     }
     exit $code

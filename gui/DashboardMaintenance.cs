@@ -316,6 +316,7 @@ namespace GrokAutoResume
             SetBusy(true);
             // The installer's request to close (WatchForUpdate) is not this window's to answer while it runs its own.
             updatingHere = true;
+            string page = UpdatingPage = PageArgument();
             diagUpdate.Text = S("diag.update_installing", "installing...");
             string answer = "failed", from = null, to = null, detail = "", compatibility = null, prerelease = null,
                    releases = null;
@@ -352,6 +353,7 @@ namespace GrokAutoResume
                 }, null, Font);
             window.ShowDialog(this);
             updatingHere = false;
+            UpdatingPage = null;
             // v0.6.26: handed over to the release's own setup program, which opens the new version's Dashboard as it ends:
             // this one, the old version's, closes as after an update. One that did not finish ended the window on its code, with
             // the log (HandoverCode), and the card stays as it was.
@@ -366,7 +368,7 @@ namespace GrokAutoResume
             // v0.6.16, the owner: what ran before an update runs again on the new version by itself - this Dashboard
             // too. The installer starts the watcher again (install.ps1, --watcher-was-stopped); the new Dashboard is
             // opened here, and this one, the old version's, closes.
-            if (answer == "installed" && window.OpenDashboard && OpenNewDashboard(root))
+            if (answer == "installed" && window.OpenDashboard && OpenNewDashboard(root, page))
             {
                 Close();
                 return;
@@ -401,14 +403,23 @@ namespace GrokAutoResume
         }
         [ThreadStatic] private static int HeardCode;
 
-        /// This installation's Dashboard, the new version the update has just put in place, started by its full path -
-        /// in front, which this window, where Open the Dashboard was just pressed, lets it be (v0.6.17).
-        private static bool OpenNewDashboard(string root)
+        private static bool OpenNewDashboard(string root, string page)
         {
             string exe = Path.Combine(root, "GrokAutoResumeSettings.exe");
-            if (!File.Exists(exe)) return false;
-            return HostApp.StartInFront(exe, null, root);
+            return HandOver.OpenOnce(exe, root, page, OwnProcess.Id);
         }
+
+        // Pass only the page word from the normal reopen, including pages added by the advanced edition.
+        private string PageArgument()
+        {
+            string arguments = ReopenArguments(currentPage ?? firstPage, null, Rectangle.Empty, false,
+                                               null, null, 1, Padding.Empty, null);
+            foreach (string word in arguments.Split(' '))
+                if (word.StartsWith("--page=", StringComparison.Ordinal)) return word;
+            return null;
+        }
+
+        private static volatile string UpdatingPage;
 
         /// The identity of the process holding the watcher's heartbeat, or null where there
         /// is none to read. Two fields, because a pid on its own is reused by Windows.
@@ -495,6 +506,9 @@ namespace GrokAutoResume
                 // Get-OwnedDashboardProcess), and it opens the new version itself.
                 info.EnvironmentVariables["GROK_AUTO_RESUME_UPDATING_DASHBOARD"] =
                     OwnProcess.Id.ToString(CultureInfo.InvariantCulture);
+                string page = UpdatingPage;
+                if (page != null) info.EnvironmentVariables[HandOver.UpdatingPageVariable] = page.Substring("--page=".Length);
+                else info.EnvironmentVariables.Remove(HandOver.UpdatingPageVariable);
                 info.CreateNoWindow = true;
                 info.RedirectStandardOutput = true;
                 info.RedirectStandardError = true;

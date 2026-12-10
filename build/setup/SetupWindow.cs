@@ -65,10 +65,12 @@ namespace GrokAutoResumeSetup
             // An update says from what to what, and what is new in the version this program carries (v0.6.16); a repair
             // of the same version has nothing new to say.
             if (flow.Upgrade && flow.Mode == InstallerFlow.Install && !flow.Maintaining) flow.NotesText = carried.Notes(language);
+            bool handover = InstallerFlow.Has(arguments, "-Handover");
+            string[] installArguments = handover ? InstallerArguments(arguments) : arguments;
             var window = new InstallerWindow(flow, carried.Words(language), carried.Words,
                 delegate(InstallerFlow answered, Action<string> heard, Action<double> unpacked)
                 {
-                    return install(answered.Switches(arguments), heard, unpacked);
+                    return install(answered.Switches(installArguments), heard, unpacked);
                 }, arguments, font);
             // In front when it opens: a window this program relaunched outside another app's view is created by the
             // shell or the WMI service, which do not give it the foreground (HostApp.Relaunch). Not a window
@@ -76,7 +78,7 @@ namespace GrokAutoResumeSetup
             // is active (2026-10-20, the install motion's still) - as the Dashboard's reopen does (SettingsApp).
             if (Soft.StillReady == null) HostApp.BringToFront(window);
             Application.Run(window);
-            if (window.OpenDashboard) OpenDashboard(flow.Home);
+            if (window.OpenDashboard) OpenDashboard(flow.Home, handover);
             return window.Code == int.MinValue ? Codes.Cancelled : window.Code;
         }
 
@@ -90,7 +92,7 @@ namespace GrokAutoResumeSetup
         {
             string mode = InstallerFlow.Has(arguments, "-Uninstall") ? InstallerFlow.Uninstall : InstallerFlow.Install;
             var flow = new InstallerFlow(mode, home, edition, installed, version);
-            flow.StartAtSignIn = !InstallerFlow.Has(arguments, "-SkipStartup");
+            flow.StartAtSignIn = !InstallerFlow.Has(arguments, "-SkipStartup") && InstallerFlow.SignInLeftAt(home) != false;
             flow.ChangeEdition = InstallerFlow.Has(arguments, "-AllowEditionChange");
             flow.DeleteSavedAccounts = InstallerFlow.Has(arguments, "-DeleteSavedAccounts");
             flow.Purge = InstallerFlow.Has(arguments, "-Purge");
@@ -120,15 +122,36 @@ namespace GrokAutoResumeSetup
             catch (Exception) { return null; }
         }
 
-        // The Dashboard of the installation just made: its own program, by its full path, which is a window and
-        // has no console - in front (v0.6.17): this program's window has just closed on Finish, and the Dashboard it
-        // started opened behind the windows already there until this program let it come forward (HostApp). Where it
-        // cannot be started, it is installed all the same, and the Start menu opens it.
-        private static void OpenDashboard(string home)
+        // The handover metadata is for this executable. The carried archive already selects the edition.
+        internal static string[] InstallerArguments(string[] arguments)
+        {
+            var switches = new List<string>();
+            for (int i = 0; i < arguments.Length; i++)
+            {
+                string word = arguments[i];
+                if (string.Equals(word, "-Handover", StringComparison.OrdinalIgnoreCase) ||
+                    string.Equals(word, "-Edition", StringComparison.OrdinalIgnoreCase))
+                    i++;
+                else
+                    switches.Add(word);
+            }
+            return switches.ToArray();
+        }
+
+        private static readonly string[] UpdatePages =
+            { "overview", "pending", "history", "statistics", "diagnostics", "settings", "advanced", "chat" };
+
+        internal static string UpdatePageArgument(string page)
+        {
+            return Array.IndexOf(UpdatePages, page) >= 0 ? "--page=" + page : null;
+        }
+
+        private static void OpenDashboard(string home, bool handover)
         {
             string exe = Path.Combine(home, Dashboard);
-            if (!File.Exists(exe)) return;
-            HostApp.StartInFront(exe, null, home);
+            string page = handover ? UpdatePageArgument(Environment.GetEnvironmentVariable(HandOver.UpdatingPageVariable)) : null;
+            int replacing = handover ? HandOver.ReplacementId(Environment.GetEnvironmentVariable(HandOver.UpdatingDashboardVariable)) : 0;
+            HandOver.OpenOnce(exe, home, page, replacing);
         }
 
         /// What the window reads from the archive it carries: its entries' names, its version and the catalogs.

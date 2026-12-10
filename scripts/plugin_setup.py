@@ -480,8 +480,8 @@ def cmd_status(args) -> int:
 
 
 def cmd_watcher_running(args) -> int:
-    """Whether this installation's watcher runs now, by its mutex, for the installer's last word: 0 when it does,
-    EXIT_UNCONFIRMED when it does not or the probe cannot tell. One line, the words `status` says first.
+    """Whether this installation's watcher runs now, by its mutex: 0 if held, 1 if free,
+    and 2 if the probe cannot tell. One line, the words `status` says first.
 
     The installer asks it after its health check, where setup could not confirm the watcher it started
     (build/install/install.ps1, scripts/bootstrap.ps1): a watcher that took the mutex after setup's wait ended is
@@ -495,7 +495,9 @@ def cmd_watcher_running(args) -> int:
         # Diagnostics shows is another process, and is untouched.
         l10n.set_preference("en")
     say({True: "watcher_running", False: "watcher_stopped", None: "watcher_unknown"}[running])
-    return EXIT_OK if running is True else EXIT_UNCONFIRMED
+    if running is None:
+        return EXIT_UNCONFIRMED
+    return EXIT_OK if running else EXIT_ERROR
 
 
 def cmd_pending(args) -> int:

@@ -919,6 +919,35 @@ function Remove-OwnedItem {
     return (-not (Test-Path -LiteralPath $Path))
 }
 
+$SignInLeftName = 'sign-in-left.txt'
+
+function Save-SignInLeft {
+    # Keep the sign-in choice as reported by a successful uninstall.
+    param([string[]]$Said)
+    $removed = @($Said | ForEach-Object { $_.Trim() } | Where-Object { $_ -clike 'removed: *' })
+    if ($removed.Count -ne 1) { return }
+    $folder = Get-Item -LiteralPath (Join-Path $OwnedHome 'config') -Force -ErrorAction SilentlyContinue
+    if (-not $folder -or -not $folder.PSIsContainer -or ($folder.Attributes -band [IO.FileAttributes]::ReparsePoint)) { return }
+    if (-not (Test-PathInside $folder.FullName $OwnedHome)) { return }
+    $word = if (($removed[0].Substring('removed: '.Length) -split ', ') -ccontains 'login autostart value') { 'on' } else { 'off' }
+    $path = Join-Path $folder.FullName $SignInLeftName
+    $item = Get-Item -LiteralPath $path -Force -ErrorAction SilentlyContinue
+    if ($item -and ($item.PSIsContainer -or ($item.Attributes -band [IO.FileAttributes]::ReparsePoint))) { return }
+    $writing = $path + '.' + [guid]::NewGuid().ToString('N') + '.tmp'
+    try {
+        [IO.File]::WriteAllText($writing, ($word + "`r`n"))
+        if ($item) { [IO.File]::Replace($writing, $path, [NullString]::Value) }
+        else { [IO.File]::Move($writing, $path) }
+    } catch {
+        if (Test-Path -LiteralPath $writing -PathType Leaf) { $null = Remove-OwnedItem $writing }
+    }
+}
+
+function Remove-SignInLeft {
+    $path = Join-Path (Join-Path $OwnedHome 'config') $SignInLeftName
+    if (Test-Path -LiteralPath $path -PathType Leaf) { $null = Remove-OwnedItem $path }
+}
+
 function Remove-SavedAccounts {
     <#
         v0.6.22: -DeleteSavedAccounts. The advanced edition keeps sealed copies of Codex's sign-in file in the accounts
@@ -1533,6 +1562,7 @@ if ($Uninstall) {
             Write-Host '       Close Grok Auto Resume, wait a moment, and run this again.'
             exit 1
         }
+        if (-not $Purge) { Save-SignInLeft -Said $script:SetupLines.ToArray() }
     } else {
         Warn 'No installed runtime found; skipping watcher removal.'
     }
@@ -2222,6 +2252,8 @@ try {
         }
         exit 1
     }
+
+    Remove-SignInLeft
 
     # After the change succeeded, never before: setup has finished, so the standard edition is what is installed.
     $null = Remove-SavedAccounts -Asked ([bool]$DeleteSavedAccounts) -EditionChange $editionChange -Edition $edition

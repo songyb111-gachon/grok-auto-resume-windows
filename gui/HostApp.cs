@@ -19,6 +19,8 @@
 using System;
 using System.Collections.Generic;
 using System.Diagnostics;
+using System.Globalization;
+using System.IO;
 using System.Reflection;
 using System.Runtime.InteropServices;
 using System.Text;
@@ -176,6 +178,9 @@ namespace GrokAutoResume
                 var start = new ProcessStartInfo(exe);
                 if (!string.IsNullOrEmpty(arguments)) start.Arguments = arguments;
                 start.UseShellExecute = false;
+                start.CreateNoWindow = true;
+                start.EnvironmentVariables.Remove(HandOver.UpdatingDashboardVariable);
+                start.EnvironmentVariables.Remove(HandOver.UpdatingPageVariable);
                 start.WorkingDirectory = directory;
                 using (Process started = Process.Start(start))
                 {
@@ -571,6 +576,196 @@ namespace GrokAutoResume
             void SelectItem(IntPtr item, uint flags);
             [return: MarshalAs(UnmanagedType.IUnknown)]
             object GetItemObject(uint item, ref Guid interfaceId);
+        }
+    }
+
+    // Shared by the Dashboard's update and the setup program's Finish.
+    internal static class HandOver
+    {
+        internal const int WM_COPYDATA = 0x004A;
+        internal const long OpenRequestMark = 0x43415250;
+        internal const int OpenRequestTaken = 0x4F50454E;
+        internal const string UpdatingDashboardVariable = "GROK_AUTO_RESUME_UPDATING_DASHBOARD";
+        internal const string UpdatingPageVariable = "GROK_AUTO_RESUME_UPDATING_PAGE";
+        internal const string ReplacementPrefix = "--replacing-dashboard=";
+        private const int OpenRequestWait = 3000;
+
+        [StructLayout(LayoutKind.Sequential)]
+        private struct CopyData { public IntPtr Data; public int Size; public IntPtr Bytes; }
+
+        private const int SmtoAbortIfHung = 0x0002;
+        private const int GwOwner = 4;
+        private const int QueryLimitedInformation = 0x1000;
+        private const string FormsClass = "WindowsForms10.";
+
+        private delegate bool EachWindow(IntPtr window, IntPtr data);
+
+        [DllImport("user32.dll")]
+        private static extern bool EnumWindows(EachWindow each, IntPtr data);
+
+        [DllImport("user32.dll")]
+        private static extern bool IsWindowVisible(IntPtr window);
+
+        [DllImport("user32.dll")]
+        private static extern IntPtr GetWindow(IntPtr window, int command);
+
+        [DllImport("user32.dll")]
+        private static extern int GetWindowThreadProcessId(IntPtr window, out int process);
+
+        [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+        private static extern int GetClassName(IntPtr window, StringBuilder name, int size);
+
+        [DllImport("user32.dll", EntryPoint = "SendMessageTimeoutW")]
+        private static extern IntPtr SendOpenRequest(IntPtr window, int message, IntPtr wParam, ref CopyData data, int flags,
+                                                     int milliseconds, out IntPtr answer);
+
+        [DllImport("user32.dll", EntryPoint = "AllowSetForegroundWindow")]
+        private static extern bool LetComeForward(int process);
+
+        [DllImport("kernel32.dll", EntryPoint = "OpenProcess")]
+        private static extern IntPtr OpenProcessToRead(int access, bool inherit, int process);
+
+        [DllImport("kernel32.dll", CharSet = CharSet.Unicode)]
+        private static extern bool QueryFullProcessImageName(IntPtr process, int flags, StringBuilder name, ref int size);
+
+        [DllImport("kernel32.dll", EntryPoint = "CloseHandle")]
+        private static extern bool CloseProcess(IntPtr process);
+
+        [DllImport("kernel32.dll", CharSet = CharSet.Unicode)]
+        private static extern int GetLongPathName(string path, StringBuilder longer, int size);
+
+        internal static int ReplacementId(string value)
+        {
+            int pid;
+            return int.TryParse(value, NumberStyles.None, CultureInfo.InvariantCulture, out pid) && pid > 0 ? pid : 0;
+        }
+
+        internal static bool OpenOnce(string exe, string directory, string arguments, int replacing = 0)
+        {
+            if (!File.Exists(exe)) return false;
+            if (To(exe, "", replacing) || RunsAlready(exe, replacing)) return true;
+
+            // The new process checks for another Dashboard too. The outgoing PID is still alive until setup returns.
+            if (replacing > 0)
+            {
+                string skip = ReplacementPrefix + replacing.ToString(CultureInfo.InvariantCulture);
+                arguments = string.IsNullOrEmpty(arguments) ? skip : arguments + " " + skip;
+            }
+            return HostApp.StartInFront(exe, arguments, directory);
+        }
+
+        private static bool RunsAlready(string exe, int replacing)
+        {
+            try
+            {
+                string target = SameFile(exe);
+                int own = OwnProcess.Id;
+                Process[] processes = Process.GetProcessesByName(Path.GetFileNameWithoutExtension(target));
+                try
+                {
+                    foreach (Process process in processes)
+                    {
+                        try
+                        {
+                            int pid = process.Id;
+                            if (pid != own && pid != replacing &&
+                                string.Equals(SameFile(ProgramOf(pid)), target, StringComparison.OrdinalIgnoreCase))
+                                return true;
+                        }
+                        catch (InvalidOperationException) { /* The process exited. */ }
+                    }
+                }
+                finally
+                {
+                    foreach (Process process in processes) process.Dispose();
+                }
+            }
+            catch (Exception) { /* Process information is unavailable. */ }
+            return false;
+        }
+
+        internal static bool To(string exe, string page, int replacing = 0)
+        {
+            try
+            {
+                string target = SameFile(exe);
+                if (target == null) return false;
+                int own = OwnProcess.Id;
+                var asked = new List<KeyValuePair<IntPtr, int>>();
+                var programs = new Dictionary<int, bool>();
+                EachWindow each = delegate(IntPtr window, IntPtr data)
+                {
+                    try
+                    {
+                        if (!IsWindowVisible(window) || GetWindow(window, GwOwner) != IntPtr.Zero) return true;
+                        int process;
+                        GetWindowThreadProcessId(window, out process);
+                        if (process == 0 || process == own || process == replacing) return true;
+                        var kind = new StringBuilder(256);
+                        if (GetClassName(window, kind, kind.Capacity) == 0 ||
+                            !kind.ToString().StartsWith(FormsClass, StringComparison.Ordinal)) return true;
+                        bool ours;
+                        if (!programs.TryGetValue(process, out ours))
+                        {
+                            ours = string.Equals(SameFile(ProgramOf(process)), target, StringComparison.OrdinalIgnoreCase);
+                            programs[process] = ours;
+                        }
+                        if (ours) asked.Add(new KeyValuePair<IntPtr, int>(window, process));
+                    }
+                    catch (Exception) { /* A window that cannot be queried is skipped. */ }
+                    return true;
+                };
+                EnumWindows(each, IntPtr.Zero);
+                GC.KeepAlive(each);
+                foreach (var pair in asked)
+                    if (AskToComeForward(pair.Key, pair.Value, page ?? "")) return true;
+            }
+            catch (Exception) { /* The caller may still start its own window. */ }
+            return false;
+        }
+
+        private static string ProgramOf(int process)
+        {
+            IntPtr handle = OpenProcessToRead(QueryLimitedInformation, false, process);
+            if (handle == IntPtr.Zero) return null;
+            try
+            {
+                var name = new StringBuilder(32768);
+                int size = name.Capacity;
+                return QueryFullProcessImageName(handle, 0, name, ref size) ? name.ToString(0, size) : null;
+            }
+            finally { CloseProcess(handle); }
+        }
+
+        private static string SameFile(string path)
+        {
+            if (string.IsNullOrEmpty(path)) return null;
+            string full = Path.GetFullPath(path);
+            var longer = new StringBuilder(32768);
+            int length = GetLongPathName(full, longer, longer.Capacity);
+            return length > 0 && length < longer.Capacity ? longer.ToString() : full;
+        }
+
+        private static bool AskToComeForward(IntPtr window, int process, string page)
+        {
+            byte[] bytes = Encoding.Unicode.GetBytes(page);
+            IntPtr buffer = Marshal.AllocHGlobal(Math.Max(1, bytes.Length));
+            try
+            {
+                Marshal.Copy(bytes, 0, buffer, bytes.Length);
+                var copy = new CopyData();
+                copy.Data = new IntPtr(OpenRequestMark);
+                copy.Size = bytes.Length;
+                copy.Bytes = bytes.Length > 0 ? buffer : IntPtr.Zero;
+                // A person just started it: this process may bring a window forward, and lets the window do it itself.
+                try { LetComeForward(process); }
+                catch (Exception) { /* The request can still be delivered. */ }
+                IntPtr answer;
+                IntPtr sent = SendOpenRequest(window, WM_COPYDATA, IntPtr.Zero, ref copy, SmtoAbortIfHung, OpenRequestWait,
+                                              out answer);
+                return sent != IntPtr.Zero && answer.ToInt64() == OpenRequestTaken;
+            }
+            finally { Marshal.FreeHGlobal(buffer); }
         }
     }
 }

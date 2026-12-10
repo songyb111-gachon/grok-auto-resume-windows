@@ -517,6 +517,7 @@ namespace GrokAutoResume
             // The installer's request to close (WatchForUpdate) is not this window's to answer while it runs its own: it
             // would close mid-pick, its result never said.
             updatingHere = true;
+            string page = UpdatingPage = PageArgument();
             diagUpdate.Text = S("diag.update_installing", "installing...");
             string outcome = "failed", reason = null, installed = null, detail = "", releases = null;
             int[] converted = null;
@@ -558,6 +559,7 @@ namespace GrokAutoResume
             }
             if (WindowState == FormWindowState.Minimized) WindowState = FormWindowState.Normal;
             updatingHere = false;
+            UpdatingPage = null;
             SetBusy(false);
             // The window stays until the run has ended (InstallerWindow.OnFormClosing); only Windows ending the session
             // closes it sooner, and then the bootstrap may still be at work: said so, never as a failure with nothing
@@ -581,7 +583,7 @@ namespace GrokAutoResume
                     AppendConverted(told, converted);
                     Tell(told.ToString());
                 }
-                if (OpenNewDashboard(root))
+                if (OpenNewDashboard(root, page))
                 {
                     Close();
                     return;

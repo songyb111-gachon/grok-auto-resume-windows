@@ -2408,7 +2408,7 @@ namespace GrokAutoResume
             // built: never two Dashboards (HandsOverOnStart, HandOverTo). A reopen, the chat a notice opens and a capture start
             // as they always did.
             if (SettingsForm.HandsOverOnStart(argv, Soft.StillReady != null) &&
-                SettingsForm.HandOverTo(Application.ExecutablePath, SettingsForm.HandOverPage(argv)))
+                SettingsForm.HandOverTo(Application.ExecutablePath, SettingsForm.HandOverPage(argv), argv))
                 return 0;
             string root = AppDomain.CurrentDomain.BaseDirectory.TrimEnd('\\');
             // v0.6.17: opened inside another app's private view of Windows - from the tray of a watcher the Codex app
