@@ -118,7 +118,7 @@ class WindowsCredentials:
         credential = _CREDENTIAL(Type=CRED_TYPE_GENERIC, TargetName=self._ours(target),
                                  CredentialBlobSize=len(data),
                                  CredentialBlob=ctypes.cast(blob, ctypes.POINTER(ctypes.c_ubyte)),
-                                 Persist=CRED_PERSIST_LOCAL_MACHINE, UserName="codex-auto-resume")
+                                 Persist=CRED_PERSIST_LOCAL_MACHINE, UserName="grok-auto-resume")
         if not self._advapi32().CredWriteW(ctypes.byref(credential), 0):
             raise SecretError("the secret could not be written")
 

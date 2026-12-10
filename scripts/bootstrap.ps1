@@ -1853,7 +1853,7 @@ function Update-CompatibilityData {
     }
     Step 'Asking raw.githubusercontent.com for the Codex compatibility data. Nothing is uploaded,'
     Step 'and nothing is kept unless this installation''s validator accepts it.'
-    $folder = Join-Path ([IO.Path]::GetTempPath()) ('codex-auto-resume-compat-' + [Guid]::NewGuid().ToString('N'))
+    $folder = Join-Path ([IO.Path]::GetTempPath()) ('grok-auto-resume-compat-' + [Guid]::NewGuid().ToString('N'))
     try {
         try {
             [Net.ServicePointManager]::SecurityProtocol =
@@ -1915,7 +1915,7 @@ function Update-AdvancedCompatibilityData {
     }
     Step 'Asking raw.githubusercontent.com for the advanced edition''s measurement data. Nothing is uploaded,'
     Step 'and nothing is kept unless the advanced edition finds it valid and newer than what it has.'
-    $folder = Join-Path ([IO.Path]::GetTempPath()) ('codex-auto-resume-compat-' + [Guid]::NewGuid().ToString('N'))
+    $folder = Join-Path ([IO.Path]::GetTempPath()) ('grok-auto-resume-compat-' + [Guid]::NewGuid().ToString('N'))
     try {
         try {
             [Net.ServicePointManager]::SecurityProtocol =
@@ -2173,7 +2173,7 @@ function Read-SetupHandover {
             if ($null -eq $property -or $property.Value -isnot [string]) { throw ('The archive''s setup handover has no ' + $key + '.') }
             $field[$key] = $property.Value
         }
-        if ($field.format -cne 'codex-auto-resume/setup-handover/1') { throw ('The archive asks for a setup handover this copy does not know: ' + $field.format) }
+        if ($field.format -cne 'grok-auto-resume/setup-handover/1') { throw ('The archive asks for a setup handover this copy does not know: ' + $field.format) }
         if ($field.version -cne $Version) { throw ('The archive''s setup handover is for v' + $field.version + ', not v' + $Version + '.') }
         if ($field.edition -cne $Edition) { throw ('The archive''s setup handover is for the ' + $field.edition + ' edition, not the ' + $Edition + ' one.') }
         # Relative, '/'-separated segments of plain characters that neither begin nor end with a dot: no '..', no drive,
@@ -2847,7 +2847,7 @@ if ($null -ne $standing -and $standing -ge 0 -and -not $Force) {
 # the moment it would actually collide rather than at the moment it starts. The repair
 # branch above is the exception: it skips install.ps1, so it takes the lock itself.
 $started = $false
-$work = Join-Path ([IO.Path]::GetTempPath()) ('codex-auto-resume-' + [Guid]::NewGuid().ToString('N'))
+$work = Join-Path ([IO.Path]::GetTempPath()) ('grok-auto-resume-' + [Guid]::NewGuid().ToString('N'))
 try {
     [Net.ServicePointManager]::SecurityProtocol =
         [Net.SecurityProtocolType]::Tls12 -bor [Net.SecurityProtocolType]::Tls13
