@@ -145,6 +145,10 @@ CORE_COOLDOWN_SECONDS = 900
 # (arming.py): what turns a capability off is never the capability's to hear first.
 CAPABILITY_POINTS = frozenset(Point) - {Point.CLAIM_LEDGER, Point.SURFACES, Point.MOVED}
 
+# Points whose answers can lead to sending the record they receive. Gates can also just restrict it.
+SENDING_POINTS = frozenset({Point.GATES, Point.TEXT, Point.SENDER, Point.SCHEDULE, Point.OUTCOME,
+                            Point.DELIVERY, Point.UNLOADED, Point.ADMISSION})
+
 ID_SHAPE = re.compile(r"[a-z][a-z0-9_]{2,47}")
 PREFIX_SHAPE = re.compile(r"[a-z]{2,8}")
 CODE_SHAPE = re.compile(r"[a-z][a-z0-9_]{0,31}")
@@ -316,10 +320,19 @@ def problems(definition) -> list:
         found.append("a resident answers at P8 and P22 alone: it sends nothing to Codex")
     requires = definition.requires
     if (not isinstance(requires, tuple)
-            or not all(isinstance(other, str) for other in requires)
+            or not all(isinstance(other, str) and ID_SHAPE.fullmatch(other) for other in requires)
             or len(set(requires)) != len(requires)
             or definition.id in requires):
         found.append("requires")
+    wordings = definition.wordings
+    if (not isinstance(wordings, tuple)
+            or not all(word in tuple(WordingKey) for word in wordings)
+            or len(set(wordings)) != len(wordings)):
+        found.append("wordings")
+    if ((definition.sends is True and action)
+            or (definition.sends is False and isinstance(points, frozenset)
+                and points & (SENDING_POINTS - {Point.GATES}))):
+        found.append("sends")
     return found
 
 

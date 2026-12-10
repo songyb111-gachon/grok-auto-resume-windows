@@ -470,7 +470,11 @@ class Catalogs:
 
     def own(self, locale) -> dict:
         """One language's own entries, exactly as its file has them. Raises l10n.CatalogError."""
-        return l10n.read_catalog(self.directory / ("%s.json" % locale))
+        path = self.directory / ("%s.json" % locale)
+        try:
+            return l10n.read_catalog(path)
+        except UnicodeDecodeError:
+            raise l10n.CatalogError("%s is unreadable (invalid UTF-8)" % path.name) from None
 
     def catalog(self, locale) -> dict:
         """Every key, in `locale` where it has one and in English where it does not. A catalog

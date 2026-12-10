@@ -109,9 +109,12 @@ class WakeTimer:
             battery = self.on_battery()
             power = self._p()
             scheme = C.POINTER(GUID)()
-            if power.PowerGetActiveScheme(None, C.byref(scheme)) != 0 or not scheme:
+            result = power.PowerGetActiveScheme(None, C.byref(scheme))
+            if not scheme:
                 return False
             try:
+                if result != 0:
+                    return False
                 value = W.DWORD(0)
                 read = power.PowerReadDCValueIndex if battery else power.PowerReadACValueIndex
                 found = read(None, scheme, C.byref(GUID.of(GUID_SLEEP_SUBGROUP)), C.byref(GUID.of(GUID_ALLOW_RTC_WAKE)),

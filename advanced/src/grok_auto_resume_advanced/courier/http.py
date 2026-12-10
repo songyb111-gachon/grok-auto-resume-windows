@@ -242,7 +242,8 @@ def _opened(url, body, headers, method, timeout, opener, whole=True):
 
 def _well(reply) -> None:
     status = getattr(reply, "status", None)
-    status = status if isinstance(status, int) else 200
+    if not isinstance(status, int) or isinstance(status, bool):
+        raise Failed("timeout")
     if _class(status) != "2xx":
         raise Failed(_class(status), status)
 

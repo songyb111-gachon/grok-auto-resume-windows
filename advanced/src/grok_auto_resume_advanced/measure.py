@@ -3572,13 +3572,15 @@ def _power_look() -> dict:
     powrprof = ctypes.WinDLL("powrprof")
     kernel = ctypes.WinDLL("kernel32")
     scheme = ctypes.c_void_p()
-    if powrprof.PowerGetActiveScheme(None, ctypes.byref(scheme)) == 0:
+    result = powrprof.PowerGetActiveScheme(None, ctypes.byref(scheme))
+    if scheme:
         try:
-            sub, setting = _guid(_SUB_SLEEP), _guid(_RTC_WAKE)
-            for key, read in (("wake_ac", powrprof.PowerReadACValueIndex), ("wake_dc", powrprof.PowerReadDCValueIndex)):
-                value = wintypes.DWORD()
-                if read(None, scheme, ctypes.byref(sub), ctypes.byref(setting), ctypes.byref(value)) == 0:
-                    found[key] = int(value.value)
+            if result == 0:
+                sub, setting = _guid(_SUB_SLEEP), _guid(_RTC_WAKE)
+                for key, read in (("wake_ac", powrprof.PowerReadACValueIndex), ("wake_dc", powrprof.PowerReadDCValueIndex)):
+                    value = wintypes.DWORD()
+                    if read(None, scheme, ctypes.byref(sub), ctypes.byref(setting), ctypes.byref(value)) == 0:
+                        found[key] = int(value.value)
         finally:
             kernel.LocalFree(scheme)
 

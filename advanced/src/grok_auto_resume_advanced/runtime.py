@@ -101,7 +101,7 @@ from .arming import Arming
 from .codex import headless
 from .engine import chat, foropen, sessions, silent
 from .ledger import ClaimLedger, ceiling_reached
-from .registry import REGISTRY
+from .registry import REGISTRY, SENDING_POINTS
 from .state import AdvancedState, StateError
 from .state.schema import HEADLESS_CAPABILITIES
 # What is tended while off or watched: the run kinds' clean-up, and (v0.6.23 audit A-M3) the automatic account switch's
@@ -118,8 +118,7 @@ REFRESH_SECONDS = 5.0
 # is, at each.
 # P17 is one of them for the look before the claim alone: a failure is taken up only while the
 # capability has a unit left, and no claim carries P17, so it is never paid for there.
-SENDING = {Point.GATES: 1, Point.TEXT: 0, Point.SENDER: 0, Point.SCHEDULE: 0, Point.OUTCOME: 0,
-           Point.DELIVERY: 0, Point.UNLOADED: 0, Point.ADMISSION: 0}
+SENDING = {point: 1 if point == Point.GATES else 0 for point in SENDING_POINTS}
 # The gate a record taken up at P17 is put to the plug again at (core's engine/relaxed.py).
 KNOWN_FAILURE = "known_failure"
 # v0.6.22 (issue #59): the points whose answer carries the send a VERIFIED_RESET at known_failure was answered for - a
@@ -852,8 +851,11 @@ class Runtime:
         errands = []
         for definition in self.registry.at(Point.TICK):
             state = states.get(definition.id, ArmingState.OFF)
-            tend = (_own(self._code_of(definition), "tend")
-                    if state != ArmingState.ARMED and definition.id in TENDED else None)
+            try:
+                tend = (_own(self._code_of(definition), "tend")
+                        if state != ArmingState.ARMED and definition.id in TENDED else None)
+            except Exception:
+                continue                             # already off or watched; the next tick tries again
             if tend is not None:
                 # v0.6.18: what a run kind turned off or watched still owes what it started - a live run's Stop
                 # handed on and its end written, a model put back (engine/headless.follow_up, engine/fallback.py):
