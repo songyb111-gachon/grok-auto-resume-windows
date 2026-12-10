@@ -383,6 +383,13 @@ class HomeSuggestion(TypedDict):
     full: bool
 
 
+class RecoveryGate(TypedDict):
+    """Why recovery is unavailable in the preview and which measurements remain (Grok port, 2026-12)."""
+    available: bool
+    reason: str
+    measurements: list[str]
+
+
 class StatusSnapshot(TypedDict):
     """`status`, and the part of `dashboard` every page opens with."""
     enabled: bool
@@ -407,6 +414,8 @@ class StatusSnapshot(TypedDict):
     power_action: NotRequired[PowerView]
     # v0.6.15-beta: the Codex homes watched (homes.view); taken out of every MCP reply.
     codex_homes: HomesView
+    # Only the Grok preview control (control/grok.py) carries this field.
+    recovery_gate: NotRequired[RecoveryGate]
 
 
 class Outcomes(TypedDict):
@@ -556,4 +565,4 @@ CONTRACTS = (RecordView, PendingRow, TimelineEvent, Receipt, UsageWindow, UsageR
              CompatReported, CompatView, SchemaField, OwnValue, DemoRow, DemoReply, LogLine, LogSearch,
              StateAccessReply, HostAppPart, HostAppReply, PowerArmed, PowerShown, PowerLast, PowerView, PowerChoice, PowerOptions,
              PowerDisarmed, CheckConversation, CheckHome, CheckUsage, CheckNotices, CheckCodex, CheckLeftOut,
-             DetectionCheck)
+             DetectionCheck, RecoveryGate)
