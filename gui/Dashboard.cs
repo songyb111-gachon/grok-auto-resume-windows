@@ -754,7 +754,7 @@ namespace GrokAutoResume
     /// It paints the ground behind it, lifts included. A plain label paints a flat patch of its
     /// background colour, and the card below "Nothing is waiting" had no light along its top edge
     /// where the label covered it.
-    internal sealed class GroundLabel : Label
+    internal sealed class GroundLabel : Label, ISkeletonFace
     {
         internal GroundLabel()
         {
@@ -764,6 +764,53 @@ namespace GrokAutoResume
         protected override void OnPaintBackground(PaintEventArgs e)
         {
             Ground.Paint(this, e);
+        }
+
+        // v0.6.27: the line above the Pending and History lists reads Loading... until the first read answers. While that
+        // read is pending it draws a placeholder bar instead, after the initial delay (SkeletonWait); its Text, which a
+        // screen reader announces, stays Loading....
+        private SkeletonWait skeleton;
+
+        internal SkeletonWait Skeleton
+        {
+            get { return skeleton; }
+            set
+            {
+                skeleton = value;
+                if (value != null) value.Add(this);
+            }
+        }
+
+        /// The bar's width in pixels.
+        internal int SkeletonWidth = Soft.Px(160);
+
+        Rectangle ISkeletonFace.SkeletonArea { get { return ClientRectangle; } }
+
+        void ISkeletonFace.SkeletonChanged() { }
+
+        /// The bar's rectangle: on the text line, at the side reading starts from, inside the padding.
+        internal Rectangle SkeletonBar()
+        {
+            int room = Math.Max(0, ClientSize.Width - Padding.Horizontal);
+            int wide = Math.Min(SkeletonWidth, room);
+            int line = Math.Min(Math.Max(1, ClientSize.Height - Padding.Vertical), Font.Height);
+            int high = Math.Min(GrokAutoResume.Skeleton.BarHeight(Font), line);
+            int x = Mirror.Of(this) ? ClientSize.Width - Padding.Right - wide : Padding.Left;
+            return new Rectangle(x, Padding.Top + (line - high) / 2, wide, high);
+        }
+
+        protected override void OnPaint(PaintEventArgs e)
+        {
+            if (skeleton == null)
+            {
+                base.OnPaint(e);
+                return;
+            }
+            bool waiting = skeleton.Waiting;
+            double strength = skeleton.Strength;
+            if (waiting && strength <= 0.0) return;
+            if (!waiting) base.OnPaint(e);
+            if (strength > 0.0) GrokAutoResume.Skeleton.PaintBar(e.Graphics, this, SkeletonBar(), Palette.Canvas, strength);
         }
     }
 
@@ -897,8 +944,43 @@ namespace GrokAutoResume
     }
 
     /// A small bar chart of how recoveries ended, drawn to the same scale for every bar.
-    internal sealed class OutcomeChart : Panel
+    internal sealed class OutcomeChart : Panel, ISkeletonFace
     {
+        // ---------------------------------------------------------------- placeholder bars (v0.6.27)
+        /// The pending first statistics read. Until it answers, the chart shows placeholders instead of "Nothing yet": for
+        /// each of three rows, one bar for the label and one for the value bar, fading out over the chart when it arrives.
+        internal SkeletonWait Skeleton;
+
+        /// The number of placeholder rows.
+        internal const int SkeletonRows = 3;
+
+        Rectangle ISkeletonFace.SkeletonArea { get { return ClientRectangle; } }
+
+        void ISkeletonFace.SkeletonChanged() { }
+
+        /// The placeholder bars in chart coordinates: for each row, the label's bar followed by the value's bar.
+        internal List<Rectangle> SkeletonBars()
+        {
+            var bars = new List<Rectangle>();
+            bool mirrored = Mirror.Of(this);
+            int row = RowHeight();
+            int words = Px(84), high = GrokAutoResume.Skeleton.BarHeight(Font);
+            int track = Math.Max(Px(10), Width - words - Px(12) - TextRenderer.MeasureText("0000", Font).Width - Px(24));
+            for (int index = 0, y = 0; index < SkeletonRows; index++, y += row)
+            {
+                int top = y + Px(4) + (Font.Height - high) / 2;
+                int wide = (int)Math.Round(words * (0.6 + 0.4 * GrokAutoResume.Skeleton.Share(index, 0)));
+                int length = (int)Math.Round(track * (index == 0 ? 0.82 : index == 1 ? 0.46 : 0.24));
+                bars.Add(new Rectangle(mirrored ? Width - wide : 0, top, wide, high));
+                bars.Add(new Rectangle(mirrored ? Width - words - Px(12) - length : words + Px(12), top, length, high));
+            }
+            return bars;
+        }
+
+        private void PaintSkeleton(Graphics g, double strength)
+        {
+            foreach (Rectangle bar in SkeletonBars()) GrokAutoResume.Skeleton.PaintBar(g, this, bar, BackColor, strength);
+        }
         /// One bar: the outcome's words, its count, and its part in the success rate as the statistics answer gives it
         /// (outcome_groups: "success", "failure" or "other").
         internal sealed class Bar
@@ -1058,10 +1140,19 @@ namespace GrokAutoResume
             // v0.6.20: mirrored, each word at the right, its bar growing left from beside it and its number past the
             // bar's end (Mirror).
             bool mirrored = Mirror.Of(this);
+            // v0.6.27: while the first numbers are pending, only the background during the initial delay and then the
+            // placeholders; "Nothing yet" is never shown before anything has been read.
+            double skeleton = Skeleton == null ? 0.0 : Skeleton.Strength;
+            if (Skeleton != null && Skeleton.Waiting)
+            {
+                if (skeleton > 0.0) PaintSkeleton(e.Graphics, skeleton);
+                return;
+            }
             if (max == 0)
             {
                 TextRenderer.DrawText(e.Graphics, EmptyText, Font, ClientRectangle, TextColor,
                                       Mirror.Words(mirrored, TextFormatFlags.Top | TextFormatFlags.WordBreak));
+                if (skeleton > 0.0) PaintSkeleton(e.Graphics, skeleton);
                 return;
             }
             int row = RowHeight();
@@ -1098,6 +1189,7 @@ namespace GrokAutoResume
                     TextRenderer.DrawText(e.Graphics, number, Font, new Point(labelWidth + Px(18) + length, y + Px(4)), TextColor);
                 }
             }
+            if (skeleton > 0.0) PaintSkeleton(e.Graphics, skeleton);
         }
 
         protected override AccessibleObject CreateAccessibilityInstance()
@@ -1255,6 +1347,49 @@ namespace GrokAutoResume
         // read answers (Reread): a page built later is handed the snapshot already held (PageFor),
         // and restarting it there made an old snapshot look new, so a first visit never read.
         private readonly Stopwatch snapshotAge = new Stopwatch();
+
+        // v0.6.27: the reads the Dashboard shows placeholder bars for (SkeletonWait). The first snapshot covers the
+        // Overview's facts, count and Recently finished line, the Pending and History lines and lists, and Diagnostics'
+        // health facts; the first statistics cover the Statistics card's numbers and chart; the first compatibility view
+        // covers that card's facts. Each wait begins before the controls that show it are built, so their layout reserves
+        // room for the bars, and ends when its answer is written or its read fails. A layout audit or a picture rendered at
+        // a fixed scale never shows them (Off).
+        private readonly SkeletonWait snapshotSkeleton = new SkeletonWait();
+        private readonly SkeletonWait statsSkeleton = new SkeletonWait();
+        private readonly SkeletonWait compatSkeleton = new SkeletonWait();
+
+        // Suppressed when nobody is looking at a real window (an audit, a fixed-scale picture); disposed with the window.
+        private void SetUpWaits()
+        {
+            Func<bool> off = delegate { return auditing || RenderPinned; };
+            foreach (SkeletonWait wait in new[] { snapshotSkeleton, statsSkeleton, compatSkeleton })
+            {
+                wait.Off = off;
+                SkeletonWait each = wait;
+                Disposed += delegate { each.Dispose(); };
+            }
+            if (snapshot == null) snapshotSkeleton.Begin();
+        }
+
+        /// Makes `values` show `wait`'s placeholders: bars `width` px wide (CSS px, scaled) in place of their words.
+        private static void ShowWaiting(SkeletonWait wait, int width, params Label[] values)
+        {
+            foreach (Label value in values)
+            {
+                var words = value as WrapLabel;
+                if (words != null && !(words is VersionLabel))
+                {
+                    words.SkeletonWidth = Soft.Px(width);
+                    words.Skeleton = wait;
+                }
+                var line = value as GroundLabel;
+                if (line != null)
+                {
+                    line.SkeletonWidth = Soft.Px(width);
+                    line.Skeleton = wait;
+                }
+            }
+        }
         private const int FreshMilliseconds = 2000;
         private readonly Dictionary<string, Control> pages = new Dictionary<string, Control>();
         private readonly Dictionary<string, NavButton> navButtons = new Dictionary<string, NavButton>();
@@ -1452,6 +1587,8 @@ namespace GrokAutoResume
         // ----------------------------------------------------------------- chrome
         private void BuildDashboard()
         {
+            // v0.6.27: the first snapshot's wait starts before any page is built (SetUpWaits).
+            SetUpWaits();
             // `--page=<name>` opens on that page (`--settings` is the older spelling) and `--section=<name>`
             // on that Settings section; each is checked against the pages and sections there are
             // (ParseArguments), and anything else opens the Overview and General.

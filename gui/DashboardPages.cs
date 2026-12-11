@@ -105,6 +105,11 @@ namespace GrokAutoResume
             recent.Controls.Add(recentEmpty);
             Lead(recent, MakeButton(S("nav.history", "History"), false, delegate { ShowPage("history"); }));
             recentGrid.SizeChanged += delegate { FitRecentNames(); };
+            // v0.6.27: placeholder bars for these facts until the first snapshot is written (snapshotSkeleton).
+            ShowWaiting(snapshotSkeleton, 112, nowRecovery, nowWatcher, nowEngine, nowLastCheck);
+            ShowWaiting(snapshotSkeleton, 48, weekDetected, weekSent, weekRecovered, weekSuccess);
+            ShowWaiting(snapshotSkeleton, 40, waitingLine);
+            ShowWaiting(snapshotSkeleton, 176, recentEmpty);
 
             // v0.6.26 (audit D8): the left column's two fact tables, one above the other, keep one value column.
             // At each table's own layout, its width the one it is given now (the grid's comes before its cards have theirs).
@@ -450,6 +455,9 @@ namespace GrokAutoResume
             // "Nothing is waiting" over the empty list was said in the first second of a window reopened after an update,
             // a recovery waiting. Loading..., as the header says it then, until the snapshot is written (ApplySnapshot).
             if (snapshot == null) pendingEmpty.Text = S("status.loading", "Loading...");
+            // v0.6.27: while the first read is pending, a bar in place of the line and placeholder rows in the list.
+            ShowWaiting(snapshotSkeleton, 176, pendingEmpty);
+            ((SoftList)list).Skeleton = snapshotSkeleton;
             yield return true;
 
             FlowLayoutPanel row = ButtonRow();
@@ -648,6 +656,9 @@ namespace GrokAutoResume
             // v0.6.23 (the final's live acceptance): "No recoveries yet" only once a read has said so - Loading... before it, as
             // Pending says it (PendingSteps), until the snapshot is written (ApplySnapshot).
             if (snapshot == null) historyEmpty.Text = S("status.loading", "Loading...");
+            // v0.6.27: while the first read is pending, a bar in place of the line and placeholder rows in the list.
+            ShowWaiting(snapshotSkeleton, 176, historyEmpty);
+            ((SoftList)historyList).Skeleton = snapshotSkeleton;
 
             FlowLayoutPanel row = ButtonRow();
             historyTimeline = MakeButton(S("action.timeline", "Timeline"), false, delegate { ShowTimeline(historyList); });
@@ -706,6 +717,9 @@ namespace GrokAutoResume
             top.Controls.Add(period);
 
             TableLayoutPanel grid = Grid(2);
+            // v0.6.27: no numbers read yet, so the first read gets a wait. It starts before the card is built, so the layout
+            // reserves room for the bars, and ends when the answer is written (LoadStatistics).
+            if (statsToken == 0) statsSkeleton.Begin();
             TableLayoutPanel numbers = MakeCard(S("nav.statistics", "Statistics"));
             numbers.Margin = GridGap(0, true);
             TableLayoutPanel facts = Facts(numbers);
@@ -717,6 +731,8 @@ namespace GrokAutoResume
             statsRecover = Fact(facts, S("stats.median_recovery", "Median time to recover"));
             statsRetry = Fact(facts, S("stats.retry_now", "Retry now requests"));
             statsKinds = Fact(facts, S("stats.by_category", "By kind"));
+            ShowWaiting(statsSkeleton, 56, statsDetected, statsSent, statsRecovered, statsSuccess, statsWait, statsRecover, statsRetry);
+            ShowWaiting(statsSkeleton, 128, statsKinds);
 
             TableLayoutPanel outcomes = MakeCard(S("stats.outcomes", "How recoveries ended"));
             outcomes.Margin = GridGap(1, true);
@@ -736,6 +752,8 @@ namespace GrokAutoResume
             chart.AccessibleRole = AccessibleRole.Chart;
             chart.Describe();
             outcomes.Controls.Add(chart);
+            chart.Skeleton = statsSkeleton;
+            statsSkeleton.Add(chart);
 
             grid.Controls.Add(numbers, 0, 0);
             grid.Controls.Add(outcomes, 1, 0);
@@ -785,6 +803,8 @@ namespace GrokAutoResume
             // private view (LoadHostApp), and - only while one does - what that means, under the facts.
             diagHostApp = Fact(facts, S("diag.host_app", "Inside another app"));
             diagHostApp.Text = S("diag.state_access.unknown", "not checked");
+            // v0.6.27: placeholder bars for what the first snapshot writes, until it has (snapshotSkeleton).
+            ShowWaiting(snapshotSkeleton, 112, diagWatcher, diagLastCheck, diagEngine, diagRecovery, diagStartup, diagMemory, diagWaiting);
             // v0.6.11: each value stretched across its column, so one longer than the card - a watcher stopped by the
             // memory guard at a time on another day, a state folder other accounts can open - wraps under itself in every
             // language rather than being cut off. A value that fits is drawn where it always was.

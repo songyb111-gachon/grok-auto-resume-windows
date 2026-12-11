@@ -1320,7 +1320,13 @@ namespace GrokAutoResume
                         if (Ok(reply)) ApplyStatistics(Map(reply, "result"));
                         else MarkStatisticsUnavailable();
                     }
-                    finally { LayOutHeld(held); }
+                    finally
+                    {
+                        // v0.6.27: the first numbers are written, or the read failed; either way the wait ends.
+                        // In a finally, so the bars and their timer also stop when writing the numbers throws.
+                        statsSkeleton.End();
+                        LayOutHeld(held);
+                    }
                 };
                 try { if (IsHandleCreated && !IsDisposed) BeginInvoke(apply); }
                 catch (Exception) { loadingStats = false; statsAgain = false; }

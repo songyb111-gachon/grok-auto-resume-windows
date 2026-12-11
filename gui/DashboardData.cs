@@ -601,6 +601,8 @@ namespace GrokAutoResume
             snapshot = reply;
             // v0.6.23: written with every page's layout held, and each page laid out once after (HoldPages).
             List<Control> held = HoldPages();
+            // v0.6.27: the first snapshot arrived; its placeholders go as its content is written.
+            snapshotSkeleton.End();
             try
             {
                 var status = Map(reply, "status");
@@ -785,6 +787,8 @@ namespace GrokAutoResume
             // list whose rows an action could be taken on. Keeping the last good snapshot on
             // screen said "watching, recovery on" for as long as the reads kept failing.
             snapshot = null;
+            // v0.6.27: the first read failed; the placeholders go and the page reports the failure.
+            snapshotSkeleton.End();
             shownEnabled = null;
             stateDot.State = "idle";
             lightBefore = "idle";

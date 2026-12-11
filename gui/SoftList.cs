@@ -16,8 +16,54 @@ namespace GrokAutoResume
     /// never inside one - a help line, a note, a value. Left-to-right text without Korean is still measured and
     /// drawn by Label itself; Korean and right-to-left text (Soft.BreaksItself) are drawn as Label would draw them,
     /// in the lines Soft.Wrap breaks.
-    internal class WrapLabel : Label
+    internal class WrapLabel : Label, ISkeletonFace
     {
+        // ---------------------------------------------------------------- placeholder bar (v0.6.27)
+        private SkeletonWait skeleton;
+
+        /// The wait this value belongs to, or null. While the wait is on, the label paints only its ground at first and
+        /// then a bar SkeletonWidth wide where its words will be; the bar fades out over the words when they arrive.
+        /// Text, which a screen reader reads, is never replaced.
+        internal SkeletonWait Skeleton
+        {
+            get { return skeleton; }
+            set
+            {
+                skeleton = value;
+                if (value != null) value.Add(this);
+            }
+        }
+
+        /// The bar's width in pixels, not counting padding; a waiting label is laid out at least this wide.
+        internal int SkeletonWidth = Soft.Px(96);
+
+        Rectangle ISkeletonFace.SkeletonArea { get { return ClientRectangle; } }
+
+        void ISkeletonFace.SkeletonChanged()
+        {
+            // Ask the parent to lay this label out again, now with its words' width or its bar's. A page that holds its
+            // layout while it is being written includes this in the layout it performs afterwards.
+            if (Parent != null && AutoSize) Parent.PerformLayout(this, "PreferredSize");
+        }
+
+        /// The bar's rectangle in the label's coordinates: on the first text line, at the side reading starts from.
+        internal Rectangle SkeletonBar()
+        {
+            int room = Math.Max(0, ClientSize.Width - Padding.Horizontal);
+            int wide = Math.Min(SkeletonWidth, room);
+            int line = Math.Min(Math.Max(1, ClientSize.Height - Padding.Vertical), Font.Height);
+            int high = Math.Min(GrokAutoResume.Skeleton.BarHeight(Font), line);
+            int x = Mirror.Of(this) ? ClientSize.Width - Padding.Right - wide : Padding.Left;
+            return new Rectangle(x, Padding.Top + (line - high) / 2, wide, high);
+        }
+
+        private Color SkeletonGround()
+        {
+            for (Control at = this; at != null; at = at.Parent)
+                if (at.BackColor.A == 255) return at.BackColor;
+            return Palette.Card;
+        }
+
         /// How Label draws its text (ControlPaint.CreateTextFormatFlags): wrapped as a text box, in its
         /// alignment, with an ellipsis if it ends in one and its mnemonic as it is set.
         internal TextFormatFlags Format
@@ -57,6 +103,13 @@ namespace GrokAutoResume
         }
 
         public override Size GetPreferredSize(Size proposedSize)
+        {
+            Size words = WordsSize(proposedSize);
+            if (skeleton != null && skeleton.Waiting) words.Width = Math.Max(words.Width, SkeletonWidth + Padding.Horizontal);
+            return words;
+        }
+
+        private Size WordsSize(Size proposedSize)
         {
             // Right-to-left text is measured in Soft.Wrap's lines too: Label's own right-to-left answers could name a width
             // at which the same text then took one line more, because Windows counts a line's trailing space there.
@@ -187,6 +240,22 @@ namespace GrokAutoResume
         }
 
         protected override void OnPaint(PaintEventArgs e)
+        {
+            if (skeleton == null)
+            {
+                PaintWords(e);
+                return;
+            }
+            // A wait's first moments: its ground alone (Label painted it). Then the bar in place of the words; as they come,
+            // the words with the bar fading over them.
+            bool waiting = skeleton.Waiting;
+            double strength = skeleton.Strength;
+            if (waiting && strength <= 0.0) return;
+            if (!waiting) PaintWords(e);
+            if (strength > 0.0) GrokAutoResume.Skeleton.PaintBar(e.Graphics, this, SkeletonBar(), SkeletonGround(), strength);
+        }
+
+        private void PaintWords(PaintEventArgs e)
         {
             if (LabelsOwn || !Soft.BreaksItself(Text, Format))
             {
@@ -978,7 +1047,7 @@ namespace GrokAutoResume
         }
     }
 
-    internal sealed class SoftList : ListView
+    internal sealed class SoftList : ListView, ISkeletonFace
     {
         private const int WM_SIZE = 0x0005;
         private const int WM_PAINT = 0x000F;
@@ -1319,6 +1388,9 @@ namespace GrokAutoResume
             public int Left, Top, Right, Bottom;
         }
 
+        /// How many paints PaintOwn has answered; tests read it to see which paints the list handled itself.
+        internal int OwnPaints;
+
         /// True while some ancestor has WS_EX_COMPOSITED, so this list's paint lands in that ancestor's offscreen pass.
         internal bool ComposedAround
         {
@@ -1330,10 +1402,136 @@ namespace GrokAutoResume
             }
         }
 
-        /// True when PaintOwn handles WM_PAINT instead of the ListView: a live handle inside a composited ancestor.
+        /// True when PaintOwn handles WM_PAINT instead of the ListView: a live handle inside a composited ancestor, or a
+        /// placeholder on screen that must be drawn over the rows.
         private bool PaintsItself
         {
-            get { return IsHandleCreated && !IsDisposed && !RecreatingHandle && ComposedAround; }
+            get { return IsHandleCreated && !IsDisposed && !RecreatingHandle && (ComposedAround || SkeletonOnScreen); }
+        }
+
+        // ---------------------------------------------------------------- placeholder rows (v0.6.27)
+        // Until the first rows arrive, the list shows placeholder rows: its own row height, enough rows to fill the space
+        // under the header, one bar per column with DrawCell's insets, and each row's hairline. PaintOwn draws them over
+        // the ground, and over the real rows while they fade out.
+        private SkeletonWait skeleton;
+        private const int HDM_GETITEMRECT = 0x1207;
+
+        [DllImport("user32.dll", EntryPoint = "SendMessageW")]
+        private static extern IntPtr SendRect(IntPtr window, int message, IntPtr wParam, ref HeaderRect rect);
+
+        /// The wait whose placeholders this list shows, or null.
+        internal SkeletonWait Skeleton
+        {
+            get { return skeleton; }
+            set
+            {
+                skeleton = value;
+                if (value != null) value.Add(this);
+            }
+        }
+
+        private bool SkeletonOnScreen
+        {
+            get { return skeleton != null && skeleton.OnScreen; }
+        }
+
+        Rectangle ISkeletonFace.SkeletonArea
+        {
+            get
+            {
+                Rectangle header = HeaderBounds;
+                int top = header.IsEmpty ? 0 : Math.Max(0, header.Bottom);
+                return new Rectangle(0, top, ClientSize.Width, Math.Max(0, ClientSize.Height - top));
+            }
+        }
+
+        void ISkeletonFace.SkeletonChanged() { }
+
+        /// The row height a details view uses before it has rows to measure: the taller of the small image and the font's
+        /// line, plus one pixel, which matches what GetItemRect reports once rows exist.
+        internal int EmptyRowHeight
+        {
+            get
+            {
+                int image = SmallImageList != null ? SmallImageList.ImageSize.Height : 0;
+                return Math.Max(image, Font.Height) + 1;
+            }
+        }
+
+        /// The first row's height when there is one, otherwise EmptyRowHeight.
+        internal int RowHeight
+        {
+            get
+            {
+                if (Items.Count > 0 && IsHandleCreated)
+                {
+                    int high = GetItemRect(0).Height;
+                    if (high > 0) return high;
+                }
+                return EmptyRowHeight;
+            }
+        }
+
+        /// Every column's horizontal span in the list's coordinates, indexed by declaration order. The header reports
+        /// them, so a mirrored column order (MirrorColumns) and horizontal scrolling are already accounted for.
+        internal Rectangle[] ColumnPlaces()
+        {
+            var places = new Rectangle[Columns.Count];
+            IntPtr header = IsHandleCreated ? SendHeaderMessage(Handle, LVM_GETHEADER, IntPtr.Zero, IntPtr.Zero) : IntPtr.Zero;
+            Rectangle bounds = HeaderBounds;
+            for (int i = 0; i < places.Length; i++)
+            {
+                var box = new HeaderRect();
+                if (header != IntPtr.Zero && SendRect(header, HDM_GETITEMRECT, (IntPtr)i, ref box) != IntPtr.Zero)
+                    places[i] = new Rectangle(bounds.Left + box.Left, 0, box.Right - box.Left, 0);
+            }
+            return places;
+        }
+
+        /// The placeholder bars in list coordinates, row by row from under the header, one per column; `rowBottoms`
+        /// receives each row's bottom edge for its hairline.
+        internal List<Rectangle> SkeletonBars(out List<int> rowBottoms)
+        {
+            var bars = new List<Rectangle>();
+            rowBottoms = new List<int>();
+            Rectangle area = ((ISkeletonFace)this).SkeletonArea;
+            int row = RowHeight;
+            if (row <= 0 || area.Height <= 0) return bars;
+            bool mirrored = Parent != null && Mirror.Of(Parent);
+            Rectangle[] places = ColumnPlaces();
+            int high = GrokAutoResume.Skeleton.BarHeight(Font);
+            int count = (area.Height + row - 1) / row;
+            for (int r = 0; r < count; r++)
+            {
+                int top = area.Top + r * row;
+                rowBottoms.Add(top + row);
+                for (int c = 0; c < places.Length; c++)
+                {
+                    Rectangle place = places[c];
+                    if (place.Width <= 0) continue;
+                    // The same insets as DrawCell: 10 px before the words and 4 px after, swapped when mirrored.
+                    int start = place.Left + (mirrored ? Soft.Px(4) : Soft.Px(10));
+                    int room = Math.Max(0, place.Width - Soft.Px(14));
+                    int wide = Math.Max(Math.Min(room, Soft.Px(24)), (int)Math.Round(room * GrokAutoResume.Skeleton.Share(r, c)));
+                    if (wide <= 0) continue;
+                    int x = mirrored ? start + room - wide : start;
+                    bars.Add(new Rectangle(x, top + (row - high) / 2, wide, high));
+                }
+            }
+            return bars;
+        }
+
+        // Draws the placeholder rows over what the buffer already holds, at the wait's current strength.
+        private void PaintSkeleton(Graphics g)
+        {
+            double strength = skeleton == null ? 0.0 : skeleton.Strength;
+            if (strength <= 0.0) return;
+            List<int> bottoms;
+            List<Rectangle> bars = SkeletonBars(out bottoms);
+            Color line = Soft.Mix(BackColor, Palette.Line, strength);
+            foreach (int bottom in bottoms)
+                g.FillRectangle(Soft.Fill(line), 0, bottom - Soft.Hairline, ClientSize.Width, Soft.Hairline);
+            foreach (Rectangle bar in bars) GrokAutoResume.Skeleton.PaintBar(g, this, bar, BackColor, strength);
         }
 
         /// The header control's rectangle in the list's client coordinates, or empty when there is no header.
@@ -1384,8 +1582,10 @@ namespace GrokAutoResume
                                 }
                             }
                             finally { g.ReleaseHdc(into); }
+                            PaintSkeleton(g);
                             buffer.Render(screen);
                         }
+                    OwnPaints++;
                 }
                 finally { EndPaint(Handle, paint); }
             }
