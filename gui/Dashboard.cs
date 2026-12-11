@@ -1664,6 +1664,9 @@ namespace GrokAutoResume
         /// v0.6.24-beta.3: the window painted now (PaintNow), with `host` and everything in it painted offscreen first and
         /// put on the window's surface in one go (WS_EX_COMPOSITED, for this paint only: kept, every later paint of a
         /// control in it - a status light's breath, a countdown - would paint the whole host again).
+        /// Lists in `host` paint themselves inside this pass (SoftList.PaintOwn), and every visible list is invalidated in
+        /// full before it starts (ListsWaitWhole): the pass repaints only invalid areas, and a list with little or nothing
+        /// invalid would leave its body black in the pass's buffer under a freshly painted header.
         private void PaintAtOnce(Control host)
         {
             if (!host.IsHandleCreated || host.IsDisposed)
@@ -1674,10 +1677,24 @@ namespace GrokAutoResume
             long style = GetWindowLongPtr(host.Handle, GWL_EXSTYLE).ToInt64();
             bool already = (style & WS_EX_COMPOSITED) != 0;
             if (!already) SetWindowLongPtr(host.Handle, GWL_EXSTYLE, new IntPtr(style | WS_EX_COMPOSITED));
+            ListsWaitWhole(host);
             try { PaintNow(this); }
             finally
             {
                 if (!already && !host.IsDisposed) SetWindowLongPtr(host.Handle, GWL_EXSTYLE, new IntPtr(style));
+            }
+        }
+
+        /// Invalidates each visible SoftList under `host`, header included, so the composited pass that follows repaints
+        /// its whole body. Hidden pages are skipped; they are not part of the pass.
+        private static void ListsWaitWhole(Control host)
+        {
+            foreach (Control child in host.Controls)
+            {
+                if (!Soft.OwnVisible(child) || !child.IsHandleCreated || child.IsDisposed) continue;
+                var list = child as SoftList;
+                if (list != null) RedrawWindow(list.Handle, IntPtr.Zero, IntPtr.Zero, RDW_INVALIDATE | RDW_ERASE | RDW_ALLCHILDREN);
+                else ListsWaitWhole(child);
             }
         }
 

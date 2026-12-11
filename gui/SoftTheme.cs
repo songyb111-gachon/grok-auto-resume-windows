@@ -1250,6 +1250,22 @@ namespace GrokAutoResume
             return false;
         }
 
+        /// Which text Wrap breaks itself instead of leaving it to Windows: Korean, as before, and now any text drawn right to
+        /// left or holding Hebrew or Arabic letters. DrawText's right-to-left word wrap counts the trailing space of a line,
+        /// so a line that would fit without that space moves its last word down, and the same words take one line more
+        /// mirrored than unmirrored. Broken here, a line ends where its words fit, in either direction.
+        internal static bool BreaksItself(string text, TextFormatFlags format)
+        {
+            if (string.IsNullOrEmpty(text)) return false;
+            if (SplitsWords(text) || (format & TextFormatFlags.RightToLeft) != 0) return true;
+            // Hebrew and Arabic letters, with their presentation forms (the ranges Mirror.Strong uses), even in a window laid
+            // out left to right, so a mirrored and an unmirrored layout of one text break alike (SettingsForm.MirrorCompare).
+            foreach (char c in text)
+                if ((c >= '֐' && c <= 'ࣿ') || (c >= 'יִ' && c <= '﷿') || (c >= 'ﹰ' && c <= '﻾'))
+                    return true;
+            return false;
+        }
+
         /// A character a line may end before or after: Chinese and Japanese are set without spaces - the ranges of
         /// tray_popup's _breaks_anywhere.
         private static bool BreaksAnywhere(char c)
@@ -1272,12 +1288,13 @@ namespace GrokAutoResume
         /// spaces (tray_popup.unbroken) and the panel keeps its words whole (word-break: keep-all). So text with
         /// Korean in it comes back with a line break where each line ends, and Windows, given the same format and
         /// width, has nothing left to break; a word wider than the whole line is left on a line of its own, for
-        /// Windows to break where it must, as the panel's overflow-wrap does. Anything without Korean comes back as
-        /// it is, and Windows breaks it as it always has - Chinese and Japanese between characters, as the popup does.
-        /// Measure and draw what this returns, never the text itself, or the two disagree.
+        /// Windows to break where it must, as the panel's overflow-wrap does. Right-to-left text is broken here as well
+        /// (BreaksItself), and an embedded value cut by a line break keeps its direction on both lines (CarryEmbeddings).
+        /// Other text comes back unchanged for Windows to break - Chinese and Japanese between characters, as the popup
+        /// does. Measure and draw what this returns, never the text itself, or the two disagree.
         internal static string Wrap(string text, Font font, int width, TextFormatFlags format)
         {
-            if (!SplitsWords(text) || font == null || width <= 0 || width >= 1000000) return text;
+            if (!BreaksItself(text, format) || font == null || width <= 0 || width >= 1000000) return text;
             string key = width.ToString() + "|" + ((int)format).ToString() + "|" + font.Name + "|" +
                          font.SizeInPoints.ToString("R", System.Globalization.CultureInfo.InvariantCulture) + "|" +
                          ((int)font.Style).ToString() + "|" + text;
@@ -1383,7 +1400,26 @@ namespace GrokAutoResume
                 at = start;
             }
             if (start < text.Length || ended.Count == 0) ended.Add(text.Substring(start));
+            CarryEmbeddings(ended);
             lines.Append(string.Join("\n", ended.ToArray()));
+        }
+
+        /// Each inserted line break starts a new paragraph for the bidirectional algorithm, which would drop any embedding
+        /// still open (LRE, RLE, LRO, RLO). So a line that ends inside one - say a Mirror.Embed value with a space in it -
+        /// closes it with PDF, and the next line opens it again. The marks themselves draw nothing.
+        private static void CarryEmbeddings(List<string> ended)
+        {
+            var open = new List<char>();
+            for (int index = 0; index < ended.Count; index++)
+            {
+                string carried = new string(open.ToArray());
+                foreach (char c in ended[index])
+                {
+                    if (c == '\u202A' || c == '\u202B' || c == '\u202D' || c == '\u202E') open.Add(c);
+                    else if (c == '\u202C' && open.Count > 0) open.RemoveAt(open.Count - 1);
+                }
+                ended[index] = carried + ended[index] + (index < ended.Count - 1 ? new string('\u202C', open.Count) : "");
+            }
         }
     }
 

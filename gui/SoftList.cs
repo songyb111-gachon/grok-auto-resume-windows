@@ -13,8 +13,9 @@ using System.Windows.Forms;
 namespace GrokAutoResume
 {
     /// A label whose lines end where the popup's and the panel's do (Soft.Wrap): Korean between its words,
-    /// never inside one - a help line, a note, a value. Text without Korean is measured and drawn by Label
-    /// itself, exactly as before; with Korean, as Label would draw it, only broken where a line may end.
+    /// never inside one - a help line, a note, a value. Left-to-right text without Korean is still measured and
+    /// drawn by Label itself; Korean and right-to-left text (Soft.BreaksItself) are drawn as Label would draw them,
+    /// in the lines Soft.Wrap breaks.
     internal class WrapLabel : Label
     {
         /// How Label draws its text (ControlPaint.CreateTextFormatFlags): wrapped as a text box, in its
@@ -43,12 +44,24 @@ namespace GrokAutoResume
         /// Its text in the lines it is drawn in `width` wide inside its padding (Soft.Wrap).
         internal string Lines(int width)
         {
-            return Soft.Wrap(Text, Font, width, Format);
+            return LabelsOwn ? Text : Soft.Wrap(Text, Font, width, Format);
+        }
+
+        /// Whether Label keeps this text to itself, whatever Soft.BreaksItself says. A process that never turned GDI text
+        /// on (UseCompatibleTextRendering) draws labels with GDI+, whose lines and line height differ from the GDI
+        /// measurement Soft.Wrap makes; mixing the two gave one label two heights depending on its direction. There only
+        /// Korean is broken here, as before; SettingsApp and SetupWindow ask for GDI and are not affected.
+        private bool LabelsOwn
+        {
+            get { return UseCompatibleTextRendering && !Soft.SplitsWords(Text); }
         }
 
         public override Size GetPreferredSize(Size proposedSize)
         {
-            if (!Soft.SplitsWords(Text)) return Mirror.Of(this) ? Agreed(proposedSize) : Remembered(proposedSize);
+            // Right-to-left text is measured in Soft.Wrap's lines too: Label's own right-to-left answers could name a width
+            // at which the same text then took one line more, because Windows counts a line's trailing space there.
+            if (LabelsOwn) return Remembered(proposedSize);
+            if (!Soft.BreaksItself(Text, Format)) return Remembered(proposedSize);
             // As Label answers - a width of 0 or 1 is none - measured in the lines it is drawn in.
             int width = proposedSize.Width > 1 ? proposedSize.Width : int.MaxValue;
             if (MaximumSize.Width > 0) width = Math.Min(width, MaximumSize.Width);
@@ -58,24 +71,6 @@ namespace GrokAutoResume
             if (MaximumSize.Width > 0) size.Width = Math.Min(size.Width, MaximumSize.Width);
             if (MaximumSize.Height > 0) size.Height = Math.Min(size.Height, MaximumSize.Height);
             return new Size(Math.Max(size.Width, MinimumSize.Width), Math.Max(size.Height, MinimumSize.Height));
-        }
-
-        /// v0.6.20: Label's answer for a mirrored label, held to agree with itself. Measured right to left, GDI can say a
-        /// line is so wide unbounded and yet wrap it to one more line at exactly that width: Arabic help.theme came out 590
-        /// px wide and two lines high unbounded, and three lines high at 590 (measured). A table sizes a column by the first
-        /// answer and its row by the second, and the Appearance card kept a line's height of nothing under its last line.
-        /// So the unbounded answer is widened, a pixel at a time and never past its maximum - a line held to one, to the width at which
-        /// the label really is that high - the width it is then drawn at - as Label's answers agree left to right.
-        private Size Agreed(Size proposedSize)
-        {
-            Size free = Remembered(proposedSize);
-            // Only a line held to a maximum width (a help line): one that takes its cell's width is measured at that width,
-            // and widening its unbounded answer past the cell changed the width it was measured at (the Advanced page's
-            // other_sessions card at 200%, measured).
-            if (proposedSize.Width > 1 || MaximumSize.Width <= 0) return free;
-            for (int width = free.Width; width <= Math.Min(MaximumSize.Width, free.Width + 8); width++)
-                if (Remembered(new Size(width, 0)).Height <= free.Height) return new Size(width, free.Height);
-            return free;
         }
 
         // ---------------------------------------------------------------- Label's own answer, remembered
@@ -193,7 +188,7 @@ namespace GrokAutoResume
 
         protected override void OnPaint(PaintEventArgs e)
         {
-            if (!Soft.SplitsWords(Text))
+            if (LabelsOwn || !Soft.BreaksItself(Text, Format))
             {
                 base.OnPaint(e);
                 return;
@@ -1294,10 +1289,145 @@ namespace GrokAutoResume
             finally { droppingBar = false; }
         }
 
+        // ---------------------------------------------------------------- a paint the list answers itself
+        // A page switch paints the new page offscreen in one composited pass (SettingsForm.PaintAtOnce). The ListView's
+        // own WM_PAINT contributed nothing of its body to that pass, so History and Pending showed a black body under
+        // their header for a frame or two before an ordinary paint filled it in. While a window around the list is
+        // composited, the list therefore answers WM_PAINT itself: the ListView draws its ground, rows and header into a
+        // buffer of the list's own (WM_PRINTCLIENT), and that buffer goes into the pass.
+        private const int WM_ERASEBKGND = 0x0014, WM_PRINTCLIENT = 0x0318, PRF_CLIENT = 0x0004, LVM_GETHEADER = 0x101F;
+        private const long WS_EX_COMPOSITED = 0x02000000;
+
+        [DllImport("user32.dll", EntryPoint = "GetWindowLongPtrW")]
+        private static extern IntPtr GetWindowLongPtr(IntPtr window, int index);
+
+        [DllImport("user32.dll")]
+        private static extern IntPtr BeginPaint(IntPtr window, IntPtr paint);
+
+        [DllImport("user32.dll")]
+        private static extern bool EndPaint(IntPtr window, IntPtr paint);
+
+        [DllImport("user32.dll")]
+        private static extern bool GetWindowRect(IntPtr window, out HeaderRect box);
+
+        [DllImport("user32.dll")]
+        private static extern int MapWindowPoints(IntPtr from, IntPtr to, ref HeaderRect box, int points);
+
+        [StructLayout(LayoutKind.Sequential)]
+        private struct HeaderRect
+        {
+            public int Left, Top, Right, Bottom;
+        }
+
+        /// True while some ancestor has WS_EX_COMPOSITED, so this list's paint lands in that ancestor's offscreen pass.
+        internal bool ComposedAround
+        {
+            get
+            {
+                for (Control up = Parent; up != null; up = up.Parent)
+                    if (up.IsHandleCreated && (GetWindowLongPtr(up.Handle, -20).ToInt64() & WS_EX_COMPOSITED) != 0) return true;
+                return false;
+            }
+        }
+
+        /// True when PaintOwn handles WM_PAINT instead of the ListView: a live handle inside a composited ancestor.
+        private bool PaintsItself
+        {
+            get { return IsHandleCreated && !IsDisposed && !RecreatingHandle && ComposedAround; }
+        }
+
+        /// The header control's rectangle in the list's client coordinates, or empty when there is no header.
+        internal Rectangle HeaderBounds
+        {
+            get
+            {
+                IntPtr header = IsHandleCreated ? SendHeaderMessage(Handle, LVM_GETHEADER, IntPtr.Zero, IntPtr.Zero) : IntPtr.Zero;
+                HeaderRect box;
+                if (header == IntPtr.Zero || !GetWindowRect(header, out box)) return Rectangle.Empty;
+                MapWindowPoints(IntPtr.Zero, Handle, ref box, 2);
+                return Rectangle.FromLTRB(box.Left, box.Top, box.Right, box.Bottom);
+            }
+        }
+
+        // Fill the ground, let the ListView print its rows (still owner-drawn through DrawCell) and then its header into
+        // one buffer, and render that buffer into the paint's DC. The header window is validated before the rows are
+        // printed: otherwise printing the list makes the ListView paint its header window on its own, a paint nested in
+        // this one, which left the body black in the pass.
+        private void PaintOwn(ref Message m)
+        {
+            IntPtr header = SendHeaderMessage(Handle, LVM_GETHEADER, IntPtr.Zero, IntPtr.Zero);
+            if (header != IntPtr.Zero && !IsWindowVisible(header)) header = IntPtr.Zero;
+            Rectangle headerBox = header == IntPtr.Zero ? Rectangle.Empty : HeaderBounds;
+            IntPtr paint = Marshal.AllocHGlobal(128);   // a PAINTSTRUCT is 72 bytes on x64
+            try
+            {
+                IntPtr dc = BeginPaintWithChildren(paint);
+                try
+                {
+                    if (header != IntPtr.Zero) ValidateRect(header, IntPtr.Zero);
+                    Size size = ClientSize;
+                    if (size.Width > 0 && size.Height > 0)
+                        using (Graphics screen = Graphics.FromHdc(dc))
+                        using (BufferedGraphics buffer = BufferedGraphicsManager.Current.Allocate(screen, new Rectangle(Point.Empty, size)))
+                        {
+                            Graphics g = buffer.Graphics;
+                            g.FillRectangle(Soft.Fill(BackColor), 0, 0, size.Width, size.Height);
+                            IntPtr into = g.GetHdc();
+                            try
+                            {
+                                SendHeaderMessage(Handle, WM_PRINTCLIENT, into, (IntPtr)PRF_CLIENT);
+                                if (!headerBox.IsEmpty)
+                                {
+                                    SetViewportOrgEx(into, headerBox.Left, headerBox.Top, IntPtr.Zero);
+                                    try { SendHeaderMessage(header, WM_PRINTCLIENT, into, (IntPtr)PRF_CLIENT); }
+                                    finally { SetViewportOrgEx(into, 0, 0, IntPtr.Zero); }
+                                }
+                            }
+                            finally { g.ReleaseHdc(into); }
+                            buffer.Render(screen);
+                        }
+                }
+                finally { EndPaint(Handle, paint); }
+            }
+            finally { Marshal.FreeHGlobal(paint); }
+            m.Result = IntPtr.Zero;
+        }
+
+        private const long WS_CLIPCHILDREN = 0x02000000;
+
+        [DllImport("user32.dll", EntryPoint = "SetWindowLongPtrW")]
+        private static extern IntPtr SetWindowLongPtr(IntPtr window, int index, IntPtr value);
+
+        [DllImport("user32.dll")]
+        private static extern bool ValidateRect(IntPtr window, IntPtr rect);
+
+        [DllImport("user32.dll")]
+        private static extern bool IsWindowVisible(IntPtr window);
+
+        [DllImport("gdi32.dll")]
+        private static extern bool SetViewportOrgEx(IntPtr dc, int x, int y, IntPtr previous);
+
+        // BeginPaint without WS_CLIPCHILDREN, so its clip region covers the header too and the header printed into the
+        // buffer reaches the screen; the style is restored straight after the call.
+        private IntPtr BeginPaintWithChildren(IntPtr paint)
+        {
+            long style = GetWindowLongPtr(Handle, -16).ToInt64();
+            bool clipping = (style & WS_CLIPCHILDREN) != 0;
+            if (clipping) SetWindowLongPtr(Handle, -16, new IntPtr(style & ~WS_CLIPCHILDREN));
+            try { return BeginPaint(Handle, paint); }
+            finally { if (clipping) SetWindowLongPtr(Handle, -16, new IntPtr(style)); }
+        }
+
         protected override void WndProc(ref Message m)
         {
             messageDepth++;
-            try { base.WndProc(ref m); }
+            try
+            {
+                if (m.Msg == WM_PAINT && m.WParam == IntPtr.Zero && PaintsItself) PaintOwn(ref m);
+                // PaintOwn fills the ground itself; an erase here would reach the pass as a separate, empty layer.
+                else if (m.Msg == WM_ERASEBKGND && PaintsItself) m.Result = (IntPtr)1;
+                else base.WndProc(ref m);
+            }
             finally { messageDepth--; }
             if (m.Msg == WM_SIZE) resizedWithin = true;
             if (messageDepth == 0 && resizedWithin)

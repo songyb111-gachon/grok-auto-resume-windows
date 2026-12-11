@@ -66,6 +66,9 @@ from .win32 import (CS_DROPSHADOW,
 ULW_ALPHA, AC_SRC_ALPHA, SWP_NOMOVE_NOSIZE = 0x2, 0x1, 0x0002 | 0x0001
 WS_EX_NOACTIVATE, WS_EX_TRANSPARENT = 0x08000000, 0x00000020
 WM_POPUP_PAINT = WM_APP + 4              # the card's picture is owed (PopupCard._redraw)
+WM_POPUP_SHADOW = WM_APP + 5             # the shadow window is put right after Windows showed or minimized it
+WM_WINDOWPOSCHANGING, WM_WINDOWPOSCHANGED = 0x0046, 0x0047
+SWP_SHOWWINDOW, SW_RESTORE = 0x0040, 9
 GCL_STYLE = -26
 
 
@@ -231,6 +234,11 @@ def card_still(renderer, plan, pad=None) -> tuple:
 
 
 # ------------------------------------------------------------------------------ on screen
+class WINDOWPOS(C.Structure):
+    _fields_ = [("hwnd", W.HWND), ("hwndInsertAfter", W.HWND), ("x", C.c_int), ("y", C.c_int),
+                ("cx", C.c_int), ("cy", C.c_int), ("flags", W.UINT)]
+
+
 class UPDATELAYEREDWINDOWINFO(C.Structure):
     _fields_ = [("cbSize", W.DWORD), ("hdcDst", C.c_void_p), ("pptDst", C.POINTER(W.POINT)),
                 ("psize", C.POINTER(MENU_SIZE)), ("hdcSrc", C.c_void_p), ("pptSrc", C.POINTER(W.POINT)),
@@ -357,6 +365,43 @@ class CardLayers:
     def hide(self):
         _dll("user32").ShowWindow(self.shadow_hwnd, SW_HIDE)
         self.shown = self._shadow_shown = False
+
+    def shadow_proc(self, popup_hwnd, popup_shown, message, wparam, lparam):
+        """The shadow window's own procedure keeps it off screen while the popup is hidden. hide() hides both, yet
+        Windows can still show or minimize the shadow by itself; a minimized shadow then sits as a small strip at the
+        bottom-left of the screen. So while the popup is hidden, SWP_SHOWWINDOW is removed from any move of the
+        shadow, and a shadow found minimized, or visible without the popup, is corrected after this message returns
+        (WM_POPUP_SHADOW, settle_shadow)."""
+        user32 = _dll("user32")
+        hwnd = self.shadow_hwnd
+        if message == WM_WINDOWPOSCHANGING and not popup_shown and lparam:
+            position = WINDOWPOS.from_address(lparam)
+            position.flags &= ~SWP_SHOWWINDOW
+        answer = user32.DefWindowProcW(hwnd, message, wparam, lparam)
+        if message == WM_WINDOWPOSCHANGED and popup_hwnd:
+            if user32.IsIconic(hwnd) or (not popup_shown and user32.IsWindowVisible(hwnd)):
+                user32.PostMessageW(popup_hwnd, WM_POPUP_SHADOW, 0, 0)
+        return answer
+
+    def settle_shadow(self, popup_shown):
+        """Corrects the shadow after Windows showed or minimized it (see shadow_proc). A minimized shadow is restored,
+        and shown only when the popup is shown with a shadow to draw; in every other case it is hidden. Returns True
+        when the shadow was restored to be seen, because its picture must then be pushed again."""
+        hwnd = self.shadow_hwnd
+        if not hwnd:
+            return False
+        user32 = _dll("user32")
+        belongs = popup_shown and self.shown and bool(self.shadows)
+        iconic = user32.IsIconic(hwnd)
+        if iconic:
+            user32.ShowWindow(hwnd, SW_SHOWNOACTIVATE if belongs else SW_RESTORE)
+            self._shadow_at = None
+            self._shadow_owed = True
+        if not belongs:
+            if user32.IsWindowVisible(hwnd):
+                user32.ShowWindow(hwnd, SW_HIDE)
+            self._shadow_shown = False
+        return iconic and belongs
 
     def forget(self):
         """What is on screen is no longer known (the card window was hidden or remade): the next push is whole."""

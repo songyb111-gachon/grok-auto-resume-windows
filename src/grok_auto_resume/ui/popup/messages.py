@@ -16,7 +16,7 @@ from .motion import face_amount, face_length, face_state, mixed, opening
 from .placement import focus_order, hit_test, next_focus
 from . import access
 from .hidden import PopupHidden
-from .layers import WM_POPUP_PAINT
+from .layers import WM_POPUP_PAINT, WM_POPUP_SHADOW
 from .win32 import (GWL_EXSTYLE,
                     KEY_WAS_DOWN,
                     LWA_ALPHA,
@@ -67,9 +67,9 @@ class PopupMessages(PopupHidden):
     # --------------------------------------------------------------------- messages
     def _wndproc(self, hwnd, message, wparam, lparam):
         layers = self._layers
-        if layers is not None and hwnd == layers.shadow_hwnd:
-            return _dll("user32").DefWindowProcW(hwnd, message, wparam, lparam)   # the card's shadow (v0.6.24)
         try:
+            if layers is not None and hwnd == layers.shadow_hwnd:
+                return layers.shadow_proc(self.hwnd, self.visible, message, wparam, lparam)
             handled = self._handle(hwnd, message, wparam, lparam)
             if handled is not None:
                 return handled
@@ -109,6 +109,10 @@ class PopupMessages(PopupHidden):
         if message == WM_POPUP_PAINT:
             if self._owed:
                 self._push()
+            return 0
+        if message == WM_POPUP_SHADOW:
+            if self._layers is not None and self._layers.settle_shadow(self.visible) and self._card:
+                self._redraw()
             return 0
         if message == access.WM_GETOBJECT:
             # v0.6.11: a screen reader asking what is in the window (access.py); anything else it asks,

@@ -1639,7 +1639,18 @@ namespace GrokAutoResume
             string edition = Str(status, "edition");
             bool named = !string.IsNullOrEmpty(edition) && edition != UnnamedEdition;
             string number = Convert.ToString(Get(status, "version"), CultureInfo.InvariantCulture);
-            label.Set(label == versionText ? number : "v" + number, named ? S("edition." + edition, edition) : null);
+            label.Set(label == versionText ? WithoutPreRelease(number) : "v" + number, named ? S("edition." + edition, edition) : null);
+        }
+
+        /// Remove the pre-release suffix from the tab pill's display value.
+        internal static string WithoutPreRelease(string version)
+        {
+            if (string.IsNullOrEmpty(version)) return version;
+            int dash = version.IndexOf('-');
+            if (dash <= 0) return version;
+            for (int i = 0; i < dash; i++)
+                if (!(char.IsDigit(version[i]) || version[i] == '.')) return version;
+            return version.Substring(0, dash);
         }
 
         /// v0.6.24 final's live acceptance (J9): the version as this installation's own files say it, on the tabs' pill from
