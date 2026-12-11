@@ -290,7 +290,7 @@ wait for their receipts together where MQP passed, and one at a time elsewhere. 
 serves the routes that go without words, it serves the sends that carry words.
 
 **When it helps.** When you would rather the continuation read as plain words in the conversation,
-without `[codex-auto-resume:…]` at the end.
+without `[grok-auto-resume:…]` at the end.
 
 **What it risks.** It rests on one app-server request, measured on one version of Codex; another
 version may refuse it or stop keeping the id. When arrival cannot be proven - the app server
@@ -991,7 +991,7 @@ there, the statement carries it as a warning.
 
 **What it does.** An action: it sends nothing and answers at no point of a recovery. While it is on, a
 message you schedule for a reset, and from v0.6.16-beta (revision 2) a message you queue, may be up to
-29,962 characters - the most one continuation can carry - instead of 2,000. That holds for plain words; it
+29,963 characters - the most one continuation can carry - instead of 2,000. That holds for plain words; it
 goes on Windows' command line, where a double quote takes two characters and an emoji two, so a long message
 with many of them is refused when you write it. Turned off, every waiting
 message longer than 2,000 characters is cancelled.

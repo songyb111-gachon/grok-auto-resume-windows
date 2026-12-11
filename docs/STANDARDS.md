@@ -56,7 +56,7 @@ changed).
 **A3** A conversation is identified by its exact canonical UUID. The product never uses --last, a title, a project, a folder or recency to identify one.  
 *tested*: `test_structural_invariants.py`, `test_windows.py`, `test_mcp.py`
 
-**A4** Each interruption carries one marker `[codex-auto-resume:<16 hex>]`, and delivery counts only when that marker is in that thread. From v0.6.11 the marker holds the first 16 of the interruption id's 64 hex digits. A record made before keeps, and is still found by, the whole id's `<64 hex>`. `downgrade-state --to 3` writes every marker back to the whole id's. The advanced edition's opt-in marker-free sending is its own capability. The recovery turn is the marker row's turn, never "the latest turn". Two markers, a marker at or before the failed turn, or a client-id mismatch is ambiguous.  
+**A4** Each interruption carries one marker `[grok-auto-resume:<16 hex>]`, and delivery counts only when that marker is in that thread. From v0.6.11 the marker holds the first 16 of the interruption id's 64 hex digits. A record made before keeps, and is still found by, the whole id's `<64 hex>`. `downgrade-state --to 3` writes every marker back to the whole id's. The advanced edition's opt-in marker-free sending is its own capability. The recovery turn is the marker row's turn, never "the latest turn". Two markers, a marker at or before the failed turn, or a client-id mismatch is ambiguous (amended by the maintainer on 2026-12-12).  
 *tested*: `test_source.py`, `test_correlation.py`
 
 **A5** The interruption is claimed durably (BEGIN IMMEDIATE, synchronous=FULL) before any process can accept the message. A crash after the claim never resends.  

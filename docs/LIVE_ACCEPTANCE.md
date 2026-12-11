@@ -665,7 +665,7 @@ a conversation held written anywhere.
 accepted: a real interruption - an induced transient one, or a usage limit that really happened -
 detected, continued into that conversation alone, followed to the turn its own continuation
 started, and given an outcome. *A pass:* the four steps pass, and the continuation ends in the
-marker, `[codex-auto-resume:` and sixteen hexadecimal digits. Note which kind of interruption it was
+marker, `[grok-auto-resume:` and sixteen hexadecimal digits. Note which kind of interruption it was
 in `interruption-detected`, as that step asks.
 
 **An installed v0.6.10 updating through its own bootstrap.** This one comes after publication,
@@ -725,7 +725,7 @@ new line says it is off.
 **The marker-free continuation.** Turn **Marker-free continuation** on, as above, then induce a
 transient interruption in a throwaway conversation as step 4 describes, with the conversation
 loaded, and let the schedule come round. *A pass:* the continuation arrives in that conversation
-alone and without the `[codex-auto-resume:…]` marker; the record is followed to the turn it started
+alone and without the `[grok-auto-resume:…]` marker; the record is followed to the turn it started
 and given an outcome, as steps 6 and 7 describe; nothing is sent twice. Turn it off afterwards, and
 confirm the next continuation carries the marker again.
 
