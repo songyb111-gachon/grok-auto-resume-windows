@@ -18,6 +18,85 @@ from ..domain.errors import AdapterError
 from .kernel import ERROR_ALREADY_EXISTS, NO_WINDOW, _kernel, _refuse_if_squatted
 
 
+# `StopAsking.while_held` made no look at the mutex (the first signal landed or raised). Not None: None is a look that
+# could not tell, and the callers treat the two differently.
+NO_WATCHER_LOOK = object()
+
+
+class StopAsking:
+    """A stop asked of the watcher through its stop event: signalled once, and again after each wait while the mutex
+    is held and no signal has reached the event yet.
+
+    A watcher in its first moments holds its single-instance mutex before it makes its stop event (runtime/loop.py), so
+    a stop asked in between finds no event to open: `StopEvent.signal` answers False and the watcher runs on, while the
+    caller waits out its time and says it is still finishing, or that none runs, or refuses to go on. Each signal opens
+    the event and never creates it, so no stop is ever left lying for a later watcher to find and obey. The asking ends
+    at the first signal that lands, and after one that raised: asked again, it would raise again. Nothing is killed.
+
+    Stop watcher (control/watcher.py), `stop`, `uninstall` and `downgrade-state --stop-watcher` all ask through this
+    one, each with the wait it had before."""
+
+    def __init__(self, signal, probe):
+        self._signal = signal
+        self._probe = probe
+        self.signalled = False
+        self._asking = False
+
+    @classmethod
+    def first(cls, signal, probe):
+        request = cls(signal, probe)
+        request._ask()
+        return request
+
+    def _ask(self):
+        try:
+            answer = self._signal()
+        except Exception:
+            self._asking = False
+        else:
+            self.signalled = answer is True
+            self._asking = answer is False
+
+    def again(self, running):
+        """After a wait whose look before it said the mutex is held (`running` True): ask again, while still asking."""
+        if self._asking and not self.signalled and running is True:
+            self._ask()
+
+    def while_held(self, tries, interval):
+        """After a first signal that found no event: look, and while the mutex is held and the stop is still asked,
+        wait `interval`, ask again and look again, at most `tries` waits. Returns the last look (NO_WATCHER_LOOK where
+        none was made, as the first signal landed or raised) and the waits taken. A signal that lands ends it before the
+        next look: the caller's own wait looks from there."""
+        if not self._asking or self.signalled:
+            return NO_WATCHER_LOOK, 0
+        running = self._probe()
+        waited = 0
+        while running is True and self._asking and waited < tries:
+            time.sleep(interval)
+            waited += 1
+            self.again(running)
+            if self.signalled:
+                break
+            running = self._probe()
+        return running, waited
+
+
+def stop_and_wait(app, tries, interval):
+    """The command line's `stop` and `uninstall`: the stop asked (StopAsking), then, where a signal landed, the wait
+    they always had - a look, and `interval` after each that did not find the mutex free, `tries` waits in all, the
+    asking's included - and a last look. Returns whether a signal landed and the last look (NO_WATCHER_LOOK where none
+    was made)."""
+    request = StopAsking.first(lambda: app.stop_event().signal(), app.watcher_running)
+    running, waited = request.while_held(tries, interval)
+    if not request.signalled:
+        return False, running
+    for _ in range(waited, tries):
+        if app.watcher_running() is False:
+            break
+        time.sleep(interval)
+    return True, app.watcher_running()
+
+
 class Mutex:
     """Current-session named mutex, default user DACL, unique per user + state path.
 

@@ -18,6 +18,7 @@ from ..domain.public import self_check
 from ..domain.vocabulary import WatcherEnd
 from ..store import TERMINAL, LegacyStore, Store, StoreError
 from ..win import ownprocess
+from ..win.sync import StopAsking
 from ..windows import AdapterError, Mutex, StopEvent
 from .errors import ControlError
 
@@ -152,7 +153,7 @@ def await_watcher(probe, process, *, timeout=None, interval=None) -> dict:
         time.sleep(interval)
 
 
-def await_stopped(probe, *, timeout=None, interval=None) -> dict:
+def await_stopped(probe, *, timeout=None, interval=None, again=None) -> dict:
     """Wait, briefly and by the clock, for a signalled watcher to let the mutex go.
 
     The stop event only delivers a request. The single-instance mutex is what says whether
@@ -177,6 +178,8 @@ def await_stopped(probe, *, timeout=None, interval=None) -> dict:
             state = "still-finishing" if answer is True else "unknown"
             return {"stopped": False, "state": state, "reason": state}
         time.sleep(interval)
+        if again is not None:
+            again(answer)
 
 
 def _version() -> str:
@@ -381,7 +384,8 @@ class WatcherMixin:
         exactly the place a user of the window or the panel never goes.
 
         This is that same stop and not a second mechanism: the named event the watcher
-        already waits on, signalled once. Nothing here kills a process, and nothing here may,
+        already waits on, asked again while the watcher holds its mutex and no signal has landed
+        (v0.6.27). Nothing here kills a process, and nothing here may,
         because a watcher stopped mid-submission cannot prove whether it sent the
         continuation, and a continuation that may have been sent is never sent again. The
         only safe stop is the one the watcher performs itself at the end of the tick it is in.
@@ -404,17 +408,14 @@ class WatcherMixin:
             # Nothing holds the mutex, so there is nothing to ask and nothing to wait for.
             return {"stopped": False, "signalled": False, "state": "not-running",
                     "reason": "not-running"}
-        # Signalled exactly once, and only where something may be listening. `signal` opens
-        # the watcher's own event and creates nothing, so a stop can never be left lying
-        # around for a later watcher to find and obey.
-        try:
-            signalled = StopEvent(str(self.paths.state_dir)).signal()
-        except Exception:
-            # Not Windows, or the event could not be opened. The wait below still runs: what
-            # the mutex says is a question for the probe, not for how the asking went.
-            signalled = False
-        result = await_stopped(probe)
-        result["signalled"] = signalled
+        # Signalled once, and again after each wait while the mutex is held and no signal has reached the event: a
+        # watcher in its first moments holds the mutex before it makes its stop event (StopAsking). `signal` opens the
+        # watcher's own event and creates nothing, so a stop can never be left lying around for a later watcher. A
+        # signal that raised (not Windows, or the event could not be opened) ends the asking, and the wait below still
+        # runs: what the mutex says is a question for the probe, not for how the asking went.
+        request = StopAsking.first(lambda: StopEvent(str(self.paths.state_dir)).signal(), probe)
+        result = await_stopped(probe, again=request.again)
+        result["signalled"] = request.signalled
         return result
 
     def homes_view(self, configured, found) -> dict:

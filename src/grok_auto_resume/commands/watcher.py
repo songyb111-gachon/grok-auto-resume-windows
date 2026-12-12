@@ -6,6 +6,7 @@ import time
 from .. import config, edition, notice_kinds, notifier, notify
 from ..app import EXIT_ERROR, EXIT_OK
 from ..store import LegacyStore, StoreError
+from ..win.sync import stop_and_wait
 from ..windows import WakeEvent
 from .base import CliError, _app, _now, _open_state, _print
 
@@ -17,12 +18,11 @@ def cmd_run(args) -> int:
 
 def cmd_stop(args) -> int:
     app = _app(args)
-    if app.stop_event().signal():
-        for _ in range(40):
-            if app.watcher_running() is False:
-                break
-            time.sleep(0.25)
-        _print("stop requested" + ("; watcher exited" if app.watcher_running() is False else "; watcher still finishing"))
+    # Asked again while a watcher still starting holds its mutex before its stop event exists (StopAsking, v0.6.27):
+    # an update stops the old watcher this way.
+    signalled, running = stop_and_wait(app, 40, 0.25)
+    if signalled:
+        _print("stop requested" + ("; watcher exited" if running is False else "; watcher still finishing"))
         return EXIT_OK
     _print("no running watcher found")
     return EXIT_OK

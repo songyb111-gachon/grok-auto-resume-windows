@@ -8,12 +8,12 @@ from __future__ import annotations
 import json
 import os
 from pathlib import Path
-import time
 
 from .. import addremove, config, edition, notify, settings, shortcut, startup
 from ..app import EXIT_ERROR, EXIT_OK, App
 from ..domain.plug import DamagedPlug, Edition
 from ..store import LegacyStore, StoreError, downgrade_state
+from ..win.sync import NO_WATCHER_LOOK, StopAsking, stop_and_wait
 from ..windows import AdapterError
 from .base import CliError, _app, _open_state, _print
 
@@ -175,13 +175,11 @@ def cmd_uninstall(args) -> int:
         app = GrokApp(paths, console=False, enable_logging=False)
     else:
         app = App(paths, console=False, enable_logging=False)
-    if app.stop_event().signal():
-        for _ in range(60):
-            if app.watcher_running() is False:
-                break
-            time.sleep(0.25)
+    # Asked again while a watcher still starting holds its mutex before its stop event exists (StopAsking, v0.6.27).
+    _, running = stop_and_wait(app, 60, 0.25)
     # Tri-state probe: only a definite False permits deletion. 'unknown' fails CLOSED.
-    running = app.watcher_running()
+    if running is NO_WATCHER_LOOK:
+        running = app.watcher_running()
     if running is not False:
         _print("a watcher is still running" if running else "watcher state could not be verified")
         _print("uninstall aborted before removing anything; stop the watcher and retry")
@@ -387,10 +385,15 @@ def _downgrade_stopping_watcher(app, target: int) -> int:
     The watcher is asked to stop with its stop event and never killed: one still running at the
     end of the wait goes on running, asked. The last field of `converted` is whether Observe only
     became a pause."""
-    if app.stop_event().signal():
+    # Asked again while a watcher still starting holds its mutex before its stop event exists (StopAsking, v0.6.27);
+    # the time spent asking comes off the wait for the mutex, so the whole wait stays STOP_WAIT_SECONDS.
+    request = StopAsking.first(lambda: app.stop_event().signal(), app.watcher_running)
+    interval = 0.25
+    _, waited = request.while_held(min(40, int(STOP_WAIT_SECONDS / interval)), interval)
+    if request.signalled:
         app.logger.info("downgrade-state asked the watcher to stop")
     try:
-        with app.mutex(timeout=STOP_WAIT_SECONDS):
+        with app.mutex(timeout=STOP_WAIT_SECONDS - waited * interval):
             result = downgrade_state(app.paths.state_dir, target)
     except AdapterError as exc:
         if str(exc) == "mutex_busy":

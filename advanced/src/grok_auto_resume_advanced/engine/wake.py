@@ -216,16 +216,20 @@ class WakeForReset:
 
     def _loop(self):
         import time
-        while self.look():
-            time.sleep(WATCH_EVERY)
+        # The watch is let go however its looks end - a look whose cancel Windows refused raises - so a later tick can
+        # start a new one; before v0.6.27 a raise left `_watching` set and no watch started again until a restart.
+        try:
+            while self.look():
+                time.sleep(WATCH_EVERY)
+        finally:
+            with self._lock:
+                self._watching = False
 
     def look(self) -> bool:
         """One look of the watch: the timer cancelled where the capability no longer stands on or no tick came for
         STALE seconds (a pause, a capability off). Whether to go on looking - not once nothing is set."""
         scoped, timer = self._scoped, self.timer()
         if timer.due is None:
-            with self._lock:
-                self._watching = False
             return False
         with self._lock:
             ticked, stale = self._ticked, self._stale
@@ -243,8 +247,6 @@ class WakeForReset:
             scoped.count("cancelled")
         except Exception:                              # noqa: BLE001 - counted only while on
             pass
-        with self._lock:
-            self._watching = False
         return False
 
 
