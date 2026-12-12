@@ -202,7 +202,8 @@ namespace GrokAutoResumeSetup
                                "with (its SHA-256 differs). The file is damaged - download it again.";
 
         // The window: the archive checked as above, then SetupWindow asks what Install.cmd would ask and runs
-        // InstallFrom with the answers, which are Install.cmd's own switches and -Silent.
+        // InstallFrom with the answers, which are Install.cmd's own switches and -Silent - through Logged, which keeps
+        // the run in the setup log (v0.6.27).
         static int Windowed(string[] arguments)
         {
             byte[] archive = Carried.Read();
@@ -213,8 +214,22 @@ namespace GrokAutoResumeSetup
             return SetupWindow.Run(archive, arguments, delegate(IList<string> switches, Action<string> heard,
                                                                 Action<double> unpacked)
             {
-                return InstallFrom(archive, switches, heard, unpacked);
+                return Logged(archive, switches, heard, unpacked);
             });
+        }
+
+        // v0.6.27: the window's run - an installation, a Repair, an uninstall or a reinstall - kept in
+        // %TEMP%\GrokAutoResume-Setup.log (SetupLog). Before, only the window's pages showed what Install.cmd said, so a
+        // run that went wrong left nothing to send. A -Silent run is not the window's: it hands its bytes to its caller as
+        // they come and leaves the temporary folder as it found it.
+        static int Logged(byte[] archive, IList<string> switches, Action<string> heard, Action<double> unpacked)
+        {
+            using (SetupLog log = SetupLog.Fresh())
+            {
+                int code = InstallFrom(archive, switches, log.Keeping(heard), unpacked);
+                log.Ended(code);
+                return code;
+            }
         }
 
         // What Started does with the archive, for the window: a fresh folder, the archive unpacked into it - its
@@ -766,6 +781,103 @@ namespace GrokAutoResumeSetup
                 }
             }
             return true;
+        }
+    }
+
+    // The setup window's log (v0.6.27): a new file each run in the temporary folder, UTF-8, every line the window hears
+    // but the installer's progress counts (they move the bar and say nothing to a reader), and the code it ended with last.
+    // A log that cannot be made or written to costs the log alone: the run and the window go on as before.
+    internal sealed class SetupLog : IDisposable
+    {
+        internal const string Name = "GrokAutoResume-Setup.log";
+        readonly object gate = new object();
+        StreamWriter writer;
+
+        SetupLog(StreamWriter writer)
+        {
+            this.writer = writer;
+        }
+
+        internal static SetupLog Fresh()
+        {
+            StreamWriter writer = null;
+            try
+            {
+                FileStream file = new FileStream(LongName.Of(Path.Combine(Path.GetTempPath(), Name)), FileMode.Create,
+                                                 FileAccess.Write, FileShare.Read | FileShare.Delete);
+                writer = new StreamWriter(file, new UTF8Encoding(false));
+                // Flush each line so a run interrupted midway still leaves a log.
+                writer.AutoFlush = true;
+            }
+            catch (Exception)
+            {
+                writer = null;
+            }
+            return new SetupLog(writer);
+        }
+
+        // Forward each line to the window before trying to save it.
+        internal Action<string> Keeping(Action<string> heard)
+        {
+            return delegate(string line)
+            {
+                heard(line);
+                Keep(line);
+            };
+        }
+
+        internal void Keep(string line)
+        {
+            if (line == null || GrokAutoResume.InstallerProgress.IsProgress(line))
+            {
+                return;
+            }
+            lock (gate)
+            {
+                if (writer == null)
+                {
+                    return;
+                }
+                try
+                {
+                    writer.Write(line + "\r\n");
+                }
+                catch (Exception)
+                {
+                    Close();
+                }
+            }
+        }
+
+        // Finish with the exit code or report that the wait timed out.
+        internal void Ended(int code)
+        {
+            Keep(code == GrokAutoResume.InstallerFlow.StillRunning
+                 ? "The installer was still running when the window stopped waiting for it."
+                 : "The installer ended with code " + code.ToString(CultureInfo.InvariantCulture) + ".");
+        }
+
+        void Close()
+        {
+            try
+            {
+                if (writer != null)
+                {
+                    writer.Dispose();
+                }
+            }
+            catch (Exception)
+            {
+            }
+            writer = null;
+        }
+
+        public void Dispose()
+        {
+            lock (gate)
+            {
+                Close();
+            }
         }
     }
 

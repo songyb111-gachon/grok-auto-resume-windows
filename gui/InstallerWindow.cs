@@ -679,9 +679,10 @@ namespace GrokAutoResume
 
         /// What a first installation puts on this PC, one hairline row each - its name, and what it is beside it - and for the
         /// advanced edition what it adds (its Dashboard page and its skill, every feature off until it is turned on:
-        /// installer.options.to_advanced). Then that no administrator rights are needed: the setup program asks for none
-        /// (build/setup/setup.manifest, asInvoker) and install.ps1 needs none - it writes under the person's own profile and
-        /// registers nothing outside the current user.
+        /// installer.options.to_advanced; or, over choices an advanced installation kept, every feature as it was
+        /// left: InstallerFlow.ChoicesComeBack, v0.6.27). Then that no administrator rights are needed: the setup
+        /// program asks for none (build/setup/setup.manifest, asInvoker) and install.ps1 needs none - it writes under the
+        /// person's own profile and registers nothing outside the current user.
         private void WhatIsInstalled(int gap)
         {
             Row(Words(words.Say("installer.options.installed", "What is installed"), "label", Palette.Secondary), gap);
@@ -693,7 +694,9 @@ namespace GrokAutoResume
                       words.Say("installer.options.plugin_help", "A panel and a skill inside Codex"));
             if (flow.Edition == InstallerFlow.Advanced)
                 Installed(words.Say("installer.options.advanced", "Advanced features"),
-                          words.Say("installer.options.advanced_help", "A Dashboard page and a skill; each feature starts off"));
+                          flow.ChoicesComeBack
+                          ? words.Say("installer.options.advanced_help_kept", "A Dashboard page and a skill; each feature comes back as you left it")
+                          : words.Say("installer.options.advanced_help", "A Dashboard page and a skill; each feature starts off"));
             Row(Words(words.Say("installer.options.no_admin", "No administrator rights are needed"), null, Palette.Secondary), 8);
         }
 

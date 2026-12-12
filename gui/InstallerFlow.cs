@@ -112,6 +112,9 @@ namespace GrokAutoResume
         /// installation always, an uninstall when it is started with -Uninstall: its list of steps begins with that
         /// (InstallerProgress.Listed, v0.6.24-beta.3).
         internal bool Unpacks;
+        /// Whether the data kept here holds an advanced installation's choices that come back with it
+        /// (AdvancedChoicesLeftAt, read by SetupWindow.FlowFor as the window opens).
+        internal bool AdvancedChoicesLeft;
 
         internal InstallerFlow(string mode, string home, string edition, string installed, string version)
         {
@@ -125,6 +128,14 @@ namespace GrokAutoResume
         /// Whether there is an installation here already: then this is an update or a repair, and install.ps1 keeps
         /// the settings, everything waiting and the sign-in choice (--keep-state) - there is nothing to ask about them.
         internal bool Upgrade { get { return Installed != null; } }
+
+        /// Whether this installation brings back the advanced choices the kept data holds (AdvancedChoicesLeft): the
+        /// advanced edition installed where nothing is installed now. Its Options page then says the features come back as
+        /// they were left, not that each starts off (v0.6.27). Pure.
+        internal bool ChoicesComeBack
+        {
+            get { return Mode == Install && !Upgrade && Edition == Advanced && AdvancedChoicesLeft; }
+        }
 
         /// Whether the other edition is installed here: then installing is a change of edition, asked for or refused.
         internal bool EditionChange { get { return Installed != null && Installed != Edition; } }
@@ -351,6 +362,29 @@ namespace GrokAutoResume
             }
             catch (Exception) { return null; }
         }
+
+        /// Whether the advanced installation that `home`'s kept data came from left its choices there to come back
+        /// (v0.6.27): the advanced edition's state (config\advanced) and the note of the uninstall that took the advanced
+        /// edition away (config\edition-left.txt saying `advanced`). That is install.ps1's own rule for a reinstall over
+        /// kept data, under which the choices stay as an update keeps them, so "each feature starts off" would not be
+        /// true. A note that is a link, too long or says anything else is none, as install.ps1 reads it. Reads only.
+        internal static bool AdvancedChoicesLeftAt(string home)
+        {
+            try
+            {
+                if (string.IsNullOrEmpty(home)) return false;
+                string config = Path.Combine(home, "config");
+                string state = Path.Combine(config, Advanced);
+                if (!Directory.Exists(state) && !File.Exists(state)) return false;
+                var note = new FileInfo(Path.Combine(config, EditionLeftFile));
+                if (!note.Exists || (note.Attributes & FileAttributes.ReparsePoint) != 0 || note.Length > 64) return false;
+                return string.Equals(File.ReadAllText(note.FullName).Trim(), Advanced, StringComparison.Ordinal);
+            }
+            catch (Exception) { return false; }
+        }
+
+        /// The note an uninstall that kept the data leaves of the edition it took away (v0.6.16): install.ps1's $leftFile.
+        internal const string EditionLeftFile = "edition-left.txt";
 
         /// The edition installed at `home`, as install.ps1 reads it before it moves anything: none where there is
         /// no app folder (a first installation), else the edition of app\src.
