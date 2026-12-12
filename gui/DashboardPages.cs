@@ -805,6 +805,8 @@ namespace GrokAutoResume
             diagHostApp.Text = S("diag.state_access.unknown", "not checked");
             // v0.6.27: placeholder bars for what the first snapshot writes, until it has (snapshotSkeleton).
             ShowWaiting(snapshotSkeleton, 112, diagWatcher, diagLastCheck, diagEngine, diagRecovery, diagStartup, diagMemory, diagWaiting);
+            // Keep the waiting text available to screen readers while the update value shows a bar.
+            ShowWaiting(updateSkeleton, 112, diagUpdate);
             // v0.6.11: each value stretched across its column, so one longer than the card - a watcher stopped by the
             // memory guard at a time on another day, a state folder other accounts can open - wraps under itself in every
             // language rather than being cut off. A value that fits is drawn where it always was.

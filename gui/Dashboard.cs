@@ -1357,12 +1357,18 @@ namespace GrokAutoResume
         private readonly SkeletonWait snapshotSkeleton = new SkeletonWait();
         private readonly SkeletonWait statsSkeleton = new SkeletonWait();
         private readonly SkeletonWait compatSkeleton = new SkeletonWait();
+        // v0.6.27: the waits for GitHub's answers - Check for updates' (Diagnostics' Updates value) and Install another
+        // version...'s list while the releases are asked for. Each begins as its question is asked and ends as its answer is
+        // written or its dialog closes; the words that say what it waits for stay where they were, for screen readers.
+        private readonly SkeletonWait updateSkeleton = new SkeletonWait();
+        private readonly SkeletonWait versionsSkeleton = new SkeletonWait();
 
         // Suppressed when nobody is looking at a real window (an audit, a fixed-scale picture); disposed with the window.
         private void SetUpWaits()
         {
             Func<bool> off = delegate { return auditing || RenderPinned; };
-            foreach (SkeletonWait wait in new[] { snapshotSkeleton, statsSkeleton, compatSkeleton })
+            foreach (SkeletonWait wait in new[] { snapshotSkeleton, statsSkeleton, compatSkeleton, updateSkeleton,
+                                                       versionsSkeleton })
             {
                 wait.Off = off;
                 SkeletonWait each = wait;

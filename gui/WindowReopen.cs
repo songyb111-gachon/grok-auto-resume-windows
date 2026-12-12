@@ -1186,6 +1186,32 @@ namespace GrokAutoResume
         private System.Threading.RegisteredWaitHandle updateWait;
         /// While this window's own update runs: the close an installer asks for is not this window's to answer.
         private bool updatingHere;
+        /// The installer window of this window's own update or pick, while it is open (InstallUpdate, InstallPick).
+        private InstallerWindow ownInstall;
+        /// An update asked this window to close while its own install's finished page stood (CloseForUpdate).
+        private bool askedAfterOwn;
+
+        /// Whether `own`, this window's own installer window, is open on a run that has ended - its run over and its code
+        /// written, so only its finished page stands. Pure.
+        internal static bool OwnRunEnded(InstallerWindow own)
+        {
+            return own != null && !own.IsDisposed && !own.Running && own.Code != int.MinValue;
+        }
+
+        /// Called once this window's own install has returned (InstallUpdate, InstallPick, right after updatingHere is
+        /// cleared). Where an update asked it to close while that install's finished page stood, it answers now as any
+        /// other window does (CloseForUpdate): its reopen record and its own close, or its unsaved changes kept and said.
+        /// True where it closed: the install then says nothing more and opens nothing, and the update opens it again on
+        /// the new version.
+        private bool AnsweredAfterOwn()
+        {
+            ownInstall = null;
+            if (!askedAfterOwn) return false;
+            askedAfterOwn = false;
+            CloseForUpdate();
+            return IsDisposed;
+        }
+
         /// A request this window did not answer (CloseForUpdate returned early): it listens again once the installer has
         /// let the event go, so the next update finds it listening (ListenForUpdateAgain).
         private bool updateRearm;
@@ -1321,6 +1347,16 @@ namespace GrokAutoResume
         /// request it does not answer leaves it listening for the next one (updateRearm).
         private void CloseForUpdate()
         {
+            // v0.6.27: this window's own update or pick has ended and only its finished page stands, so closing it loses
+            // nothing of the run. Left open, it kept the next update waiting its 10 + 20 seconds on "Closing the
+            // Dashboard", which then said a window could not be closed. The page closes, and once its install has
+            // returned the window answers as any other does (AnsweredAfterOwn).
+            if (updatingHere && OwnRunEnded(ownInstall))
+            {
+                askedAfterOwn = true;
+                ownInstall.Close();
+                return;
+            }
             if (updatingHere || reopening || auditing || Dirty())
             {
                 // Unsaved changes are the one reason it says: the others are moments, not answers.
